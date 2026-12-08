@@ -32,7 +32,7 @@ add_custom_command(
   OUTPUT "${EMBEDDED_HOOK_RC}"
   COMMAND ${CMAKE_COMMAND}
           "-DOUTPUT=${EMBEDDED_HOOK_RC}"
-          "-DHOOK_DLL=$<SHELL_PATH:$<TARGET_FILE:ReCrosshairHook>>"
+          "-DHOOK_DLL=$<TARGET_FILE:ReCrosshairHook>"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_hook.cmake"
   DEPENDS ReCrosshairHook
   COMMENT "Incorpora ReCrosshairHook.dll in ReCrosshair.exe"
