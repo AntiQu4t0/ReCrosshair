@@ -11,7 +11,7 @@ endif()
 
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 add_compile_options(/utf-8 /W4)
-set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} /I\"${CMAKE_CURRENT_SOURCE_DIR}/src/app\"")
+set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} /I\"${CMAKE_CURRENT_SOURCE_DIR}/src/app\" /I\"${CMAKE_CURRENT_BINARY_DIR}\"")
 
 add_library(recrosshair_common STATIC
   src/common/config.cpp
@@ -32,7 +32,7 @@ add_custom_command(
   OUTPUT "${EMBEDDED_HOOK_RC}"
   COMMAND ${CMAKE_COMMAND}
           "-DOUTPUT=${EMBEDDED_HOOK_RC}"
-          "-DHOOK_DLL=$<TARGET_FILE:ReCrosshairHook>"
+          "-DHOOK_DLL=$<CONFIG>/ReCrosshairHook.dll"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_hook.cmake"
   DEPENDS ReCrosshairHook
   COMMENT "Incorpora ReCrosshairHook.dll in ReCrosshair.exe"
