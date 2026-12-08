@@ -256,8 +256,71 @@ std::wstring ExeDirectory() {
     return result;
 }
 
+std::wstring ExtractEmbeddedHook() {
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(IDR_HOOK_DLL), RT_RCDATA);
+    if (!resource) {
+        return {};
+    }
+    HGLOBAL loaded = LoadResource(module, resource);
+    if (!loaded) {
+        return {};
+    }
+    const DWORD size = SizeofResource(module, resource);
+    const void* data = LockResource(loaded);
+    if (!data || size == 0) {
+        return {};
+    }
+
+    uint64_t hash = 1469598103934665603ull;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    for (DWORD i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+
+    PWSTR localAppData = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &localAppData))) {
+        return {};
+    }
+    std::wstring directory(localAppData);
+    CoTaskMemFree(localAppData);
+    directory += L"\\ReCrosshair";
+    CreateDirectoryW(directory.c_str(), nullptr);
+
+    wchar_t fileName[64] = {};
+    swprintf_s(fileName, L"ReCrosshairHook_%016llX.dll",
+               static_cast<unsigned long long>(hash));
+    const std::wstring path = directory + L"\\" + fileName;
+
+    WIN32_FILE_ATTRIBUTE_DATA existing{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &existing) &&
+        existing.nFileSizeHigh == 0 && existing.nFileSizeLow == size) {
+        return path;
+    }
+
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    DWORD written = 0;
+    const BOOL ok = WriteFile(file, data, size, &written, nullptr);
+    CloseHandle(file);
+    if (!ok || written != size) {
+        DeleteFileW(path.c_str());
+        return {};
+    }
+    return path;
+}
+
 std::wstring HookDllPath() {
-    return ExeDirectory() + L"\\ReCrosshairHook.dll";
+    const std::wstring local = ExeDirectory() + L"\\ReCrosshairHook.dll";
+    if (GetFileAttributesW(local.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return local;
+    }
+    static const std::wstring extracted = ExtractEmbeddedHook();
+    return extracted;
 }
 
 std::wstring ProcessImageName(HANDLE process) {
@@ -2109,6 +2172,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
             CreateFonts();
             CreateBrushes();
             CreateUi();
+            HookDllPath();  // nella build standalone estrae la DLL incorporata
             RefreshPreview();
             std::wstring antiCheat;
             if (mirino::FindRunningAntiCheat(&antiCheat)) {

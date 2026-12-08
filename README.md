@@ -27,6 +27,16 @@ dei giochi.
 
 ---
 
+## Download
+
+Scarica l'ultima versione dalla pagina
+[Releases](https://github.com/AntiQu4t0/ReCrosshair/releases). Il download è un unico
+`ReCrosshair.exe`: contiene già `ReCrosshairHook.dll`, che viene estratta in
+`%LOCALAPPDATA%\ReCrosshair` quando serve. Non serve installazione; le impostazioni restano
+in `%APPDATA%\ReCrosshair`.
+
+L'exe non è firmato: Windows SmartScreen può chiedere conferma.
+
 ## Requisiti
 
 - Windows 10 o 11, 64 bit.
@@ -56,8 +66,8 @@ Risultato in `build\Release\`:
 
 | File | Descrizione |
 | --- | --- |
-| `ReCrosshair.exe` | l'app con interfaccia e overlay esterno |
-| `ReCrosshairHook.dll` | la DLL da iniettare per il fullscreen esclusivo |
+| `ReCrosshair.exe` | l'app standalone; nella release contiene già la DLL dell'hook |
+| `ReCrosshairHook.dll` | DLL di sviluppo, incorporata nell'exe della release |
 | `recrosshair_tests.exe` | test di decoder, rasterizzatore e immagini |
 | `recrosshair_hook_test.exe` | test end-to-end dell'hook DXGI e del renderer |
 | `recrosshair_safety_test.exe` | test del blocco anti-cheat e dei giochi protetti |
@@ -74,6 +84,10 @@ I test non richiedono un gioco: `recrosshair_hook_test` crea una vera finestra D
 DLL, disegna il mirino e verifica i pixel nel backbuffer. `recrosshair_safety_test` verifica il
 riconoscimento dei giochi protetti (CS2, VALORANT, Fortnite, Apex, League of Legends) e dei
 nomi simili.
+
+Il workflow `.github/workflows/release.yml` compila su tag `v*` e pubblica solo
+`ReCrosshair.exe` nella release. Su GitHub Actions girano i test unitari e anti-cheat; il
+test D3D11 dell'hook richiede una GPU e va eseguito in locale.
 
 ## Uso rapido
 
@@ -281,6 +295,8 @@ Nell'ambiente di sviluppo (Windows 11, Visual Studio 2026, x64):
 - Test UI/tray → **PASS**: avvio, icona tray presente, chiusura con processo attivo e finestra
   nascosta, riapertura, menu tray scuro con “Attiva/Disattiva crosshair” (ON: 88 pixel ciano,
   OFF: 0 a finestra nascosta), overlay esterno visibile e dropdown scuri.
+- Test standalone → **PASS**: copiando solo `ReCrosshair.exe` in una cartella vuota, l'app
+  parte ed estrae `ReCrosshairHook_<hash>.dll` (213.504 byte) in `%LOCALAPPDATA%\ReCrosshair`.
 - `recrosshair_safety_test` → **PASS**: riconosce i giochi protetti e i nomi simili; su questa
   macchina rileva `vgtray.exe` (Vanguard) e l'iniezione viene bloccata prima della conferma.
 - Log della DLL durante il test hook: nessuna eccezione.

@@ -394,6 +394,18 @@ falsi positivi.
 - Test esterno: avvio dell'app, chiusura nella tray, menu con toggle Attiva/Disattiva,
   cattura schermo e conteggio dei pixel ciano.
 
+### Exe standalone e release
+
+`cmake/embed_hook.cmake` genera una risorsa `RCDATA` con `ReCrosshairHook.dll`, quindi
+`ReCrosshair.exe` è autosufficiente. All'avvio, se la DLL non è accanto all'exe, viene
+extratta in `%LOCALAPPDATA%\ReCrosshair\ReCrosshairHook_<hash>.dll` e usata per l'iniezione.
+Il nome include un hash FNV-1a del contenuto, così una nuova build non sovrascrive una DLL
+ancora caricata da un gioco.
+
+Il workflow `.github/workflows/release.yml` compila su tag `v*` e pubblica solo l'exe nella
+release. In CI girano i test unitari e anti-cheat; il test D3D11 dell'hook richiede una GPU
+e va eseguito in locale.
+
 Se l'overlay iniettato non compare:
 
 1. controlla che il gioco sia D3D11 (non D3D12/Vulkan);

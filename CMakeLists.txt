@@ -27,14 +27,29 @@ add_library(ReCrosshairHook SHARED
 )
 target_link_libraries(ReCrosshairHook PRIVATE recrosshair_common d3d11 dxgi)
 
+set(EMBEDDED_HOOK_RC "${CMAKE_CURRENT_BINARY_DIR}/embedded_hook.rc")
+add_custom_command(
+  OUTPUT "${EMBEDDED_HOOK_RC}"
+  COMMAND ${CMAKE_COMMAND}
+          "-DOUTPUT=${EMBEDDED_HOOK_RC}"
+          "-DHOOK_DLL=$<SHELL_PATH:$<TARGET_FILE:ReCrosshairHook>>"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_hook.cmake"
+  DEPENDS ReCrosshairHook
+  COMMENT "Incorpora ReCrosshairHook.dll in ReCrosshair.exe"
+  VERBATIM
+)
+set_source_files_properties("${EMBEDDED_HOOK_RC}" PROPERTIES GENERATED TRUE)
+
 add_executable(ReCrosshair WIN32
   src/app/main.cpp
   src/app/external_overlay.cpp
   src/app/injector.cpp
   src/app/app.rc
+  "${EMBEDDED_HOOK_RC}"
 )
 target_link_libraries(ReCrosshair PRIVATE recrosshair_common comctl32 comdlg32 msimg32 dwmapi shell32 uxtheme)
 target_link_options(ReCrosshair PRIVATE /MANIFEST:NO)
+add_dependencies(ReCrosshair ReCrosshairHook)
 
 add_custom_command(TARGET ReCrosshair POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ReCrosshairHook> $<TARGET_FILE_DIR:ReCrosshair>
