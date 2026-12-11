@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-2022
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Versione del tag e di CMake
         shell: pwsh
@@ -56,7 +56,7 @@ jobs:
       QT_STATIC: C:\Qt\6.8.3\msvc2022_64_static
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Prepara MSVC
         uses: ilammy/msvc-dev-cmd@v1
