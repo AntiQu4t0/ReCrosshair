@@ -170,13 +170,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $repo = $env:GITHUB_REPOSITORY
           $tag = "${{ github.ref_name }}"
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            # Toglie il vecchio zip: ora la release è il solo exe.
-            $old = gh release view $tag --json assets -q ".assets[].name" | Where-Object { $_ -like "*.zip" }
-            foreach ($name in $old) { gh release delete-asset $tag $name -y }
+          # Cerca la release anche se è una bozza: una bozza con lo stesso tag
+          # blocca la creazione e resta nascosta.
+          $releases = gh api "repos/$repo/releases?per_page=100" | ConvertFrom-Json
+          $rel = $releases | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+          if ($rel) {
+            $assets = gh api "repos/$repo/releases/$($rel.id)/assets" | ConvertFrom-Json
+            foreach ($asset in $assets) {
+              if ($asset.name -notin @("ReCrosshair.exe", "SHA256SUMS.txt")) {
+                gh release delete-asset $tag $asset.name -y
+              }
+            }
             gh release upload $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" --clobber
+            gh release edit $tag --draft=false --title "ReCrosshair $tag" --notes-file ".github/release_notes.md"
           } else {
             gh release create $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" `
               --title "ReCrosshair $tag" `
