@@ -67,6 +67,14 @@ qt_add_executable(ReCrosshair WIN32
 target_include_directories(ReCrosshair PRIVATE src "${RECROSSHAIR_GENERATED_DIR}")
 target_link_libraries(ReCrosshair PRIVATE recrosshair_common Qt6::Widgets shell32 dwmapi winhttp)
 target_link_options(ReCrosshair PRIVATE /MANIFEST:NO)
+
+# Con Qt statico i plugin entrano nell'exe: l'app gira senza DLL accanto.
+if(QT6_IS_STATIC)
+  qt_import_plugins(ReCrosshair INCLUDE
+    Qt::QWindowsIntegrationPlugin
+    Qt::QWindowsVistaStylePlugin
+  )
+endif()
 add_dependencies(ReCrosshair ReCrosshairHook)
 
 add_custom_command(TARGET ReCrosshair POST_BUILD

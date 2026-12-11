@@ -32,11 +32,10 @@ dei giochi.
 ## Download
 
 Scarica l'ultima versione dalla pagina
-[Releases](https://github.com/AntiQu4t0/ReCrosshair/releases). Il download è un file zip
-`ReCrosshair-<versione>-win64.zip`: dentro ci sono `ReCrosshair.exe`, le DLL di Qt e
-`ReCrosshairHook.dll`. Scompattalo in una cartella e avvia l'exe: non serve installazione e
-le impostazioni restano in `%APPDATA%\ReCrosshair`. La DLL dell'hook è anche incorporata
-nell'exe e viene estratta in `%LOCALAPPDATA%\ReCrosshair` quando serve.
+[Releases](https://github.com/AntiQu4t0/ReCrosshair/releases). Il download è un solo file,
+`ReCrosshair.exe`: mettilo dove vuoi e avvialo. Contiene già Qt e il runtime MSVC, quindi non
+servono DLL accanto. La DLL dell'overlay è incorporata nell'exe e viene estratta in
+`%LOCALAPPDATA%\ReCrosshair` quando serve. Le impostazioni restano in `%APPDATA%\ReCrosshair`.
 
 L'exe non è firmato: Windows SmartScreen può chiedere conferma.
 
@@ -86,8 +85,8 @@ Risultato in `build\Release\`:
 | `recrosshair_safety_test.exe` | test del blocco anti-cheat e dei giochi protetti |
 | `recrosshair_updater_test.exe` | test del confronto versioni e della cartella degli aggiornamenti |
 
-La build copia automaticamente `ReCrosshairHook.dll` accanto a `ReCrosshair.exe`. Per
-provare l'exe servono le DLL di Qt: copiale con
+La build copia automaticamente `ReCrosshairHook.dll` accanto a `ReCrosshair.exe`. La build di
+sviluppo usa Qt condiviso, quindi per provare l'exe servono le DLL di Qt: copiale con
 
 ```bat
 windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw build\Release\ReCrosshair.exe
@@ -233,8 +232,7 @@ le note della release; **Sì** scarica, installa e riavvia, **No** rimanda.
 - Il download va in `%LOCALAPPDATA%\ReCrosshair\updates`, viene controllato (firma `MZ`) e
   sostituisce l'exe: il file in esecuzione viene rinominato `ReCrosshair.exe.old`, la nuova
   versione prende il suo posto e parte. Al riavvio successivo il file `.old` viene cancellato.
-- L'aggiornamento sostituisce solo l'exe: le DLL di Qt restano quelle del pacchetto zip. Per
-  questo la CI usa sempre Qt 6.8.x, che resta compatibile tra le patch.
+- L'aggiornamento sostituisce solo l'exe, che contiene già Qt: non ci sono DLL da aggiornare.
 - Se la cartella dell'exe non è scrivibile (per esempio `Program Files`), l'installazione
   automatica fallisce con un messaggio: scarica l'exe dalla pagina Releases.
 - Il controllo si disattiva con la chiave `autoUpdate=0` in `settings.ini`. La richiesta va
@@ -246,8 +244,8 @@ Workflow in `.github/workflows/`:
 
 | File | Quando | Cosa fa |
 | --- | --- | --- |
-| `ci.yml` | push su `main`/`master`, pull request | installa Qt 6.8.3, compila Release e Debug con `/WX` (avvisi = errori), lancia `ctest` tranne il test D3D11, controlla che la versione dell'exe corrisponda a `CMakeLists.txt` e allega il pacchetto zip |
-| `release.yml` | tag `v*` | verifica che il tag sia `vMAJOR.MINOR.PATCH` e uguale alla versione CMake, compila, prova, crea il pacchetto con `windeployqt`, calcola `SHA256SUMS.txt` e pubblica zip + checksum |
+| `ci.yml` | push su `main`/`master`, pull request | installa Qt 6.8.3 condiviso, compila Release e Debug con `/WX` (avvisi = errori), lancia `ctest` tranne il test D3D11 e controlla che la versione dell'exe corrisponda a `CMakeLists.txt` |
+| `release.yml` | tag `v*` | verifica che il tag sia `vMAJOR.MINOR.PATCH` e uguale alla versione CMake, compila Qt 6.8.3 **statico** (con cache), compila l'exe a file unico, prova, calcola `SHA256SUMS.txt` e pubblica exe + checksum |
 | `codeql.yml` | push, pull request, ogni lunedì | analisi statica C++ con CodeQL (`security-and-quality`) |
 | `dependabot.yml` | settimanale | aggiorna le versioni delle action |
 
@@ -355,8 +353,8 @@ Nell'ambiente di sviluppo (Windows 11, Visual Studio 2026, x64):
 - Test UI Qt → **PASS**: la finestra si costruisce e si disegna senza errori (cattura delle
   schede Crosshair e Overlay con `--screenshot`). Tray, chiusura in background e animazioni
   vanno provate a mano: non sono coperte da un test automatico.
-- Test pacchetto → **PASS**: lo zip con exe + DLL di Qt parte da una cartella vuota ed estrae
-  `ReCrosshairHook_<hash>.dll` in `%LOCALAPPDATA%\ReCrosshair`.
+- Test pacchetto → **PASS**: l'exe statico (17 MB, nessuna DLL accanto) parte da una cartella
+  vuota, disegna l'interfaccia e non importa DLL di Qt.
 - `recrosshair_safety_test` → **PASS**: riconosce i giochi protetti e i nomi simili; su questa
   macchina rileva `vgtray.exe` (Vanguard) e l'iniezione viene bloccata prima della conferma.
 - `recrosshair_updater_test` → **PASS**: confronto versioni (numerico, `v` iniziale, suffissi) e

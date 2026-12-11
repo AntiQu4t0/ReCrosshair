@@ -1,11 +1,9 @@
-# ReCrosshair — pacchetto portabile
+# ReCrosshair — un solo file
 
-Scarica **ReCrosshair-1.1.0-win64.zip**, scompattalo in una cartella e avvia
-`ReCrosshair.exe`. Non serve installazione: il pacchetto contiene l'exe, le DLL di Qt e la
-DLL dell'hook.
+Scarica **ReCrosshair.exe** e avvialo. È un file unico: contiene Qt, il runtime MSVC e la DLL
+dell'overlay. Non servono DLL accanto, né installazione.
 
-Nella release c'è anche `ReCrosshair.exe` da solo: serve all'aggiornamento automatico delle
-versioni già installate (le DLL di Qt restano quelle del pacchetto).
+Lo stesso file serve all'aggiornamento automatico delle versioni già installate.
 
 ## Novità
 
@@ -34,8 +32,8 @@ versioni già installate (le DLL di Qt restano quelle del pacchetto).
 - Windows 10/11, 64 bit.
 - Impostazioni in `%APPDATA%\ReCrosshair`.
 
-Aggiornamento da una versione precedente: scompatta lo zip in una cartella nuova. Dalla
-1.1.0 in poi l'app si aggiorna da sola, con la tua conferma.
+Aggiornamento da una versione precedente: sostituisci il vecchio `ReCrosshair.exe` con questo.
+Dalla 1.1.0 in poi l'app si aggiorna da sola, con la tua conferma.
 
 **Nota:** l'exe non è firmato; Windows SmartScreen può chiedere conferma. Nessun overlay può
 garantire l'assenza di falsi positivi degli anti-cheat: usa ReCrosshair solo dove è

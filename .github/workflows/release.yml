@@ -49,25 +49,55 @@ jobs:
           }
 
   build:
-    name: Build + test + pubblicazione
+    name: Build statica + test + pubblicazione
     needs: verify
     runs-on: windows-2022
+    env:
+      QT_STATIC: C:\Qt\6.8.3\msvc2022_64_static
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Installa Qt
-        uses: jurplel/install-qt-action@v4
+      - name: Prepara MSVC
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          version: "6.8.3"
-          arch: win64_msvc2022_64
-          cache: true
+          arch: x64
+
+      # La build statica di Qt costa circa un'ora: la cache la rende un caso raro.
+      - name: Cache Qt statico
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\Qt\6.8.3\msvc2022_64_static
+          key: qt-static-6.8.3-msvc2022-x64-v1
+
+      - name: Compila Qt statico
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          curl.exe -L --fail -o qtbase.tar.xz "https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Download di Qt fallito"; exit 1 }
+          tar -xf qtbase.tar.xz
+          Push-Location qtbase-everywhere-src-6.8.3
+          .\configure.bat -prefix "C:/Qt/6.8.3/msvc2022_64_static" -static -static-runtime -release -platform win32-msvc -nomake examples -nomake tests -no-icu 2>&1 | Tee-Object -FilePath ../configure-qt.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content ../configure-qt.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          cmake --build . --parallel 2>&1 | Tee-Object -FilePath ../build-qt.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content ../build-qt.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          cmake --install . 2>&1 | Tee-Object -FilePath ../install-qt.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
 
       - name: Configure
         shell: pwsh
         run: |
           cmake --version
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRECROSSHAIR_WERROR=ON 2>&1 | Tee-Object -FilePath configure.log
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRECROSSHAIR_WERROR=ON -DCMAKE_PREFIX_PATH="$env:QT_STATIC" 2>&1 | Tee-Object -FilePath configure.log
           if ($LASTEXITCODE -ne 0) { Get-Content configure.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
       - name: Build
@@ -85,27 +115,30 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure -E "recrosshair_hook_test" 2>&1 | Tee-Object -FilePath test.log
           if ($LASTEXITCODE -ne 0) { Get-Content test.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
-      - name: Pacchetto portabile
+      # L'exe contiene Qt e il runtime: nessuna DLL da affiancare.
+      - name: Pacchetto a file unico
         shell: pwsh
         run: |
-          $version = (Get-Item "build/Release/ReCrosshair.exe").VersionInfo.FileVersion
+          $exe = "build/Release/ReCrosshair.exe"
+          if (-not (Test-Path $exe)) { Write-Host "::error::ReCrosshair.exe non trovato"; exit 1 }
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item "build/Release/ReCrosshair.exe" dist/
-          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "dist/ReCrosshair.exe"
-          if (-not (Test-Path "dist/Qt6Widgets.dll")) { Write-Host "::error::windeployqt non ha copiato le DLL di Qt"; exit 1 }
-          Compress-Archive -Path "dist/*" -DestinationPath "ReCrosshair-$version-win64.zip"
+          Copy-Item $exe dist/
+          $deps = dumpbin /dependents $exe 2>&1 | Out-String
+          if ($deps -match 'Qt6') {
+            Write-Host "::error::L'exe dipende ancora dalle DLL di Qt"
+            dumpbin /dependents $exe
+            exit 1
+          }
+          Write-Host "Dipendenze senza Qt: OK"
+          $version = (Get-Item $exe).VersionInfo.FileVersion
+          Write-Host "Versione: $version"
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Checksum SHA256
         shell: pwsh
         run: |
-          $zip = Get-ChildItem "ReCrosshair-*-win64.zip" | Select-Object -First 1
-          $lines = @()
-          foreach ($file in @($zip, (Get-Item "dist/ReCrosshair.exe"))) {
-            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
-            $lines += "$hash  $($file.Name)"
-          }
-          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+          $hash = (Get-FileHash "dist/ReCrosshair.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  ReCrosshair.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
       - name: Salva i log
@@ -114,17 +147,20 @@ jobs:
         with:
           name: release-logs
           path: |
+            configure-qt.log
+            build-qt.log
+            install-qt.log
             configure.log
             build.log
             test.log
           if-no-files-found: ignore
 
-      - name: Salva il pacchetto
+      - name: Salva l'eseguibile
         uses: actions/upload-artifact@v4
         with:
-          name: ReCrosshair-package
+          name: ReCrosshair-win64
           path: |
-            ReCrosshair-*-win64.zip
+            dist/ReCrosshair.exe
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -135,14 +171,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $zip = (Get-ChildItem "ReCrosshair-*-win64.zip" | Select-Object -First 1).FullName
-          # L'exe da solo serve all'aggiornamento automatico; lo zip alle installazioni nuove.
-          $exe = "dist/ReCrosshair.exe"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip $exe "SHA256SUMS.txt" --clobber
+            # Toglie il vecchio zip: ora la release è il solo exe.
+            $old = gh release view $tag --json assets -q ".assets[].name" | Where-Object { $_ -like "*.zip" }
+            foreach ($name in $old) { gh release delete-asset $tag $name -y }
+            gh release upload $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" --clobber
           } else {
-            gh release create $tag $zip $exe "SHA256SUMS.txt" `
+            gh release create $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" `
               --title "ReCrosshair $tag" `
               --notes-file ".github/release_notes.md"
           }
