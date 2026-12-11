@@ -9,56 +9,124 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  # Il tag deve corrispondere alla versione in CMakeLists.txt.
+  verify:
+    name: Controlla il tag
     runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Versione del tag e di CMake
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $line = Select-String -Path CMakeLists.txt -Pattern 'project\(ReCrosshair VERSION ([0-9]+\.[0-9]+\.[0-9]+)')
+          if (-not $line) { Write-Host "::error::Versione non trovata in CMakeLists.txt"; exit 1 }
+          $cmakeVersion = $line.Matches[0].Groups[1].Value
+          Write-Host "CMakeLists.txt: $cmakeVersion - tag: $tag"
+
+          if ("${{ github.event_name }}" -ne "push") {
+            Write-Host "Avvio manuale: nessun controllo del tag."
+            exit 0
+          }
+          if ($tag -match 'debug') {
+            Write-Host "Tag di debug: la release non viene pubblicata."
+            exit 0
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            Write-Host "::error::Tag non valido: usa vMAJOR.MINOR.PATCH"
+            exit 1
+          }
+          if ($tag.Substring(1) -ne $cmakeVersion) {
+            Write-Host "::error::Il tag $tag non corrisponde alla versione $cmakeVersion di CMakeLists.txt"
+            exit 1
+          }
+
+  build:
+    name: Build + test + pubblicazione
+    needs: verify
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Installa Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          arch: win64_msvc2022_64
+          cache: true
+
       - name: Configure
         shell: pwsh
         run: |
           cmake --version
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 2>&1 | Tee-Object -FilePath configure.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Get-Content configure.log -Tail 30 | ForEach-Object { Write-Host "::error::$_" }
-            exit $code
-          }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRECROSSHAIR_WERROR=ON 2>&1 | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) { Get-Content configure.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
       - name: Build
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $log = (Get-Content build.log -Raw) -replace "`r`n", "%0A" -replace "`n", "%0A"
-            Write-Host "::error::$log"
-            Get-Content build.log -Tail 30 | ForEach-Object { Write-Host "::error::$_" }
-            exit $code
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content build.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
           }
 
-      - name: Test unitari e anti-cheat
+      - name: Test unitari, anti-cheat e updater
         shell: pwsh
         run: |
           ctest --test-dir build -C Release --output-on-failure -E "recrosshair_hook_test" 2>&1 | Tee-Object -FilePath test.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Get-Content test.log -Tail 30 | ForEach-Object { Write-Host "::error::$_" }
-            exit $code
-          }
+          if ($LASTEXITCODE -ne 0) { Get-Content test.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
-      - name: Carica i log
+      - name: Pacchetto portabile
+        shell: pwsh
+        run: |
+          $version = (Get-Item "build/Release/ReCrosshair.exe").VersionInfo.FileVersion
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "build/Release/ReCrosshair.exe" dist/
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "dist/ReCrosshair.exe"
+          if (-not (Test-Path "dist/Qt6Widgets.dll")) { Write-Host "::error::windeployqt non ha copiato le DLL di Qt"; exit 1 }
+          Compress-Archive -Path "dist/*" -DestinationPath "ReCrosshair-$version-win64.zip"
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Checksum SHA256
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem "ReCrosshair-*-win64.zip" | Select-Object -First 1
+          $lines = @()
+          foreach ($file in @($zip, (Get-Item "dist/ReCrosshair.exe"))) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+            $lines += "$hash  $($file.Name)"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Salva i log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-logs
+          name: release-logs
           path: |
             configure.log
             build.log
             test.log
           if-no-files-found: ignore
+
+      - name: Salva il pacchetto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReCrosshair-package
+          path: |
+            ReCrosshair-*-win64.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
 
       - name: Pubblica la release
         if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'debug')
@@ -67,9 +135,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
+          $zip = (Get-ChildItem "ReCrosshair-*-win64.zip" | Select-Object -First 1).FullName
+          # L'exe da solo serve all'aggiornamento automatico; lo zip alle installazioni nuove.
+          $exe = "dist/ReCrosshair.exe"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "build/Release/ReCrosshair.exe" --clobber
+            gh release upload $tag $zip $exe "SHA256SUMS.txt" --clobber
           } else {
-            gh release create $tag "build/Release/ReCrosshair.exe" --title "ReCrosshair $tag" --notes-file ".github/release_notes.md"
+            gh release create $tag $zip $exe "SHA256SUMS.txt" `
+              --title "ReCrosshair $tag" `
+              --notes-file ".github/release_notes.md"
           }

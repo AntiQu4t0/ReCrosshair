@@ -13,8 +13,10 @@ dei giochi.
 - Due modalità di overlay:
   - **finestra esterna** trasparente, click-through, che non tocca il processo del gioco;
   - **DLL iniettata** con hook DXGI/D3D11, per il vero **fullscreen esclusivo**.
-- Interfaccia scura, selezione monitor, elenco processi, iniezione in un gioco già avviato
-  o avvio + iniezione.
+- Interfaccia **Qt** scura con animazioni (schede, hover, slider, switch), selezione monitor,
+  elenco processi, iniezione in un gioco già avviato o avvio + iniezione.
+- **Aggiornamenti automatici**: l'app controlla le release su GitHub all'avvio. Se c'è una
+  versione nuova chiede se installarla e, se accetti, si aggiorna e si riavvia da sola.
 - Chiusura in background nella tray: il menu dell'icona permette di attivare o disattivare
   il crosshair e di uscire. Impostazioni salvate in `%APPDATA%\ReCrosshair`.
 
@@ -30,12 +32,17 @@ dei giochi.
 ## Download
 
 Scarica l'ultima versione dalla pagina
-[Releases](https://github.com/AntiQu4t0/ReCrosshair/releases). Il download è un unico
-`ReCrosshair.exe`: contiene già `ReCrosshairHook.dll`, che viene estratta in
-`%LOCALAPPDATA%\ReCrosshair` quando serve. Non serve installazione; le impostazioni restano
-in `%APPDATA%\ReCrosshair`.
+[Releases](https://github.com/AntiQu4t0/ReCrosshair/releases). Il download è un file zip
+`ReCrosshair-<versione>-win64.zip`: dentro ci sono `ReCrosshair.exe`, le DLL di Qt e
+`ReCrosshairHook.dll`. Scompattalo in una cartella e avvia l'exe: non serve installazione e
+le impostazioni restano in `%APPDATA%\ReCrosshair`. La DLL dell'hook è anche incorporata
+nell'exe e viene estratta in `%LOCALAPPDATA%\ReCrosshair` quando serve.
 
 L'exe non è firmato: Windows SmartScreen può chiedere conferma.
+
+Non ci sono pulsanti di aggiornamento: l'app controlla da sola all'avvio. Se trova una
+versione nuova mostra una finestra e installa solo se rispondi **Sì**. Le impostazioni non
+cambiano.
 
 ## Requisiti
 
@@ -43,15 +50,21 @@ L'exe non è firmato: Windows SmartScreen può chiedere conferma.
 - Visual Studio 2022 (o successivo) con il carico di lavoro
   **"Sviluppo di applicazioni desktop con C++"**.
 - CMake ≥ 3.25 (quello incluso in Visual Studio va bene).
-- Nessuna libreria esterna da scaricare: il progetto usa solo Win32, D3D11, DXGI, WIC e
-  Common Controls.
+- **Qt 6.8** per MSVC 2022 x64 (`msvc2022_64`). Con `aqtinstall`:
+
+  ```bat
+  pip install aqtinstall
+  python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O C:\Qt
+  ```
+
+  In alternativa va bene l'installer di Qt con il componente *MSVC 2022 64-bit*.
 
 ## Compilazione
 
 Da un prompt "x64 Native Tools Command Prompt for VS" nella cartella del progetto:
 
 ```bat
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64
 cmake --build build --config Release --parallel
 ```
 
@@ -66,13 +79,19 @@ Risultato in `build\Release\`:
 
 | File | Descrizione |
 | --- | --- |
-| `ReCrosshair.exe` | l'app standalone; nella release contiene già la DLL dell'hook |
+| `ReCrosshair.exe` | l'app Qt; per partire ha bisogno delle DLL di Qt accanto (vedi sotto) |
 | `ReCrosshairHook.dll` | DLL di sviluppo, incorporata nell'exe della release |
 | `recrosshair_tests.exe` | test di decoder, rasterizzatore e immagini |
 | `recrosshair_hook_test.exe` | test end-to-end dell'hook DXGI e del renderer |
 | `recrosshair_safety_test.exe` | test del blocco anti-cheat e dei giochi protetti |
+| `recrosshair_updater_test.exe` | test del confronto versioni e della cartella degli aggiornamenti |
 
-La build copia automaticamente `ReCrosshairHook.dll` accanto a `ReCrosshair.exe`.
+La build copia automaticamente `ReCrosshairHook.dll` accanto a `ReCrosshair.exe`. Per
+provare l'exe servono le DLL di Qt: copiale con
+
+```bat
+windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw build\Release\ReCrosshair.exe
+```
 
 ### Test
 
@@ -85,16 +104,17 @@ DLL, disegna il mirino e verifica i pixel nel backbuffer. `recrosshair_safety_te
 riconoscimento dei giochi protetti (CS2, VALORANT, Fortnite, Apex, League of Legends) e dei
 nomi simili.
 
-Il workflow `.github/workflows/release.yml` compila su tag `v*` e pubblica solo
-`ReCrosshair.exe` nella release. Su GitHub Actions girano i test unitari e anti-cheat; il
-test D3D11 dell'hook richiede una GPU e va eseguito in locale.
+La CI compila e prova tutto: vedi [CI/CD](#cicd). Il test D3D11 dell'hook richiede una GPU e
+gira solo in locale; su GitHub Actions viene escluso.
 
 ## Uso rapido
 
 1. Avvia `ReCrosshair.exe`.
 2. Incolla un codice nella scheda **Crosshair** e premi **Importa** (il formato viene
    riconosciuto automaticamente), oppure scegli **Immagine** e **Sfoglia...**.
-3. Regola aspetto e posizione con gli slider. L'anteprima è ingrandita 2×.
+3. Regola aspetto e posizione con gli slider. L'anteprima mostra il mirino alla **dimensione
+   reale** del monitor scelto (1:1); i pulsanti 2× e 4× lo ingrandiscono solo per vederlo
+   meglio.
 4. Passa alla scheda **Overlay**, scegli il monitor e premi **Attiva overlay**.
    Con la modalità esterna il mirino compare subito sopra al gioco.
 5. Per il fullscreen esclusivo: seleziona il processo del gioco e premi
@@ -198,6 +218,44 @@ frazioni di uno schermo alto 480 px.
 ReCrosshair normalizza tutto a un riferimento di 1080p e poi scala con l'altezza della superficie
 di destinazione, come fa CS2 con `cl_crosshair_screen_height`.
 
+## Aggiornamenti automatici
+
+Non c'è nessun pulsante: il controllo parte da solo all'avvio. Se non c'è nulla di nuovo,
+l'app non mostra niente. Se c'è una versione più nuova compare una finestra con la versione e
+le note della release; **Sì** scarica, installa e riavvia, **No** rimanda.
+
+- La versione sta in un solo posto: `project(ReCrosshair VERSION x.y.z)` in `CMakeLists.txt`.
+  CMake genera `version.h` e il `VERSIONINFO` dell'exe, quindi il numero è sempre lo stesso
+  nell'interfaccia, nelle proprietà del file e nell'updater.
+- Il controllo legge l'ultima release da `api.github.com`. Se l'API è bloccata o ha
+  raggiunto il limite di 60 richieste all'ora, usa il redirect di
+  `github.com/AntiQu4t0/ReCrosshair/releases/latest`: nessun limite e nessun token.
+- Il download va in `%LOCALAPPDATA%\ReCrosshair\updates`, viene controllato (firma `MZ`) e
+  sostituisce l'exe: il file in esecuzione viene rinominato `ReCrosshair.exe.old`, la nuova
+  versione prende il suo posto e parte. Al riavvio successivo il file `.old` viene cancellato.
+- L'aggiornamento sostituisce solo l'exe: le DLL di Qt restano quelle del pacchetto zip. Per
+  questo la CI usa sempre Qt 6.8.x, che resta compatibile tra le patch.
+- Se la cartella dell'exe non è scrivibile (per esempio `Program Files`), l'installazione
+  automatica fallisce con un messaggio: scarica l'exe dalla pagina Releases.
+- Il controllo si disattiva con la chiave `autoUpdate=0` in `settings.ini`. La richiesta va
+  solo a GitHub e non contiene dati del PC.
+
+## CI/CD
+
+Workflow in `.github/workflows/`:
+
+| File | Quando | Cosa fa |
+| --- | --- | --- |
+| `ci.yml` | push su `main`/`master`, pull request | installa Qt 6.8.3, compila Release e Debug con `/WX` (avvisi = errori), lancia `ctest` tranne il test D3D11, controlla che la versione dell'exe corrisponda a `CMakeLists.txt` e allega il pacchetto zip |
+| `release.yml` | tag `v*` | verifica che il tag sia `vMAJOR.MINOR.PATCH` e uguale alla versione CMake, compila, prova, crea il pacchetto con `windeployqt`, calcola `SHA256SUMS.txt` e pubblica zip + checksum |
+| `codeql.yml` | push, pull request, ogni lunedì | analisi statica C++ con CodeQL (`security-and-quality`) |
+| `dependabot.yml` | settimanale | aggiorna le versioni delle action |
+
+Per creare una release: aggiorna la versione in `CMakeLists.txt` e `.github/release_notes.md`,
+poi `git tag v1.1.0 && git push origin v1.1.0`. Se il tag non corrisponde alla versione del
+progetto, il workflow si ferma prima di pubblicare. Gli utenti con una versione precedente
+vedono la richiesta di aggiornamento al prossimo avvio.
+
 ## Le due modalità di overlay
 
 ### 1. Finestra esterna (consigliata)
@@ -274,10 +332,12 @@ Su giochi competitivi usa l'overlay esterno e verifica che i overlay siano conse
 ```text
 CMakeLists.txt
 src/common/       modello condiviso, IPC, rasterizzatore, decoder codici
-src/app/          UI Win32, anteprima, overlay esterno, iniezione, impostazioni
+src/app/          UI Qt (qt_ui.cpp), anteprima, overlay esterno, iniezione, impostazioni, updater
 src/overlay/      DLL: hook DXGI Present/Present1 + renderer D3D11
 src/tests/        test unitari e test end-to-end dell'hook
+cmake/            versioni generate (version.h, version.rc) ed embedding della DLL
 docs/TECNICA.md   spiegazione dettagliata di hook, fullscreen, D3D11, formati
+.github/          CI, release, CodeQL, Dependabot
 ```
 
 La [guida tecnica](docs/TECNICA.md) spiega passo per passo come funzionano l'hook, il
@@ -292,13 +352,15 @@ Nell'ambiente di sviluppo (Windows 11, Visual Studio 2026, x64):
   legacy v1/v4, base57/checksum, immagini BMP via WIC, rasterizzatore e premultiplied alpha.
 - `recrosshair_hook_test` → **PASS**: la DLL aggancia la vtable DXGI, disegna il mirino nel
   backbuffer (pixel centrale `FF00FFFF`) e lo sfondo resta intatto.
-- Test UI/tray → **PASS**: avvio, icona tray presente, chiusura con processo attivo e finestra
-  nascosta, riapertura, menu tray scuro con “Attiva/Disattiva crosshair” (ON: 88 pixel ciano,
-  OFF: 0 a finestra nascosta), overlay esterno visibile e dropdown scuri.
-- Test standalone → **PASS**: copiando solo `ReCrosshair.exe` in una cartella vuota, l'app
-  parte ed estrae `ReCrosshairHook_<hash>.dll` (213.504 byte) in `%LOCALAPPDATA%\ReCrosshair`.
+- Test UI Qt → **PASS**: la finestra si costruisce e si disegna senza errori (cattura delle
+  schede Crosshair e Overlay con `--screenshot`). Tray, chiusura in background e animazioni
+  vanno provate a mano: non sono coperte da un test automatico.
+- Test pacchetto → **PASS**: lo zip con exe + DLL di Qt parte da una cartella vuota ed estrae
+  `ReCrosshairHook_<hash>.dll` in `%LOCALAPPDATA%\ReCrosshair`.
 - `recrosshair_safety_test` → **PASS**: riconosce i giochi protetti e i nomi simili; su questa
   macchina rileva `vgtray.exe` (Vanguard) e l'iniezione viene bloccata prima della conferma.
+- `recrosshair_updater_test` → **PASS**: confronto versioni (numerico, `v` iniziale, suffissi) e
+  percorso della cartella degli aggiornamenti.
 - Log della DLL durante il test hook: nessuna eccezione.
 
 ## Disclaimer

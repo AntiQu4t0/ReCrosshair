@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ReCrosshair LANGUAGES CXX RC)
+project(ReCrosshair VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,9 +9,23 @@ if(NOT MSVC)
   message(FATAL_ERROR "ReCrosshair richiede MSVC (Visual Studio 2022 o successivo).")
 endif()
 
+option(RECROSSHAIR_WERROR "Compila con /WX: gli avvisi diventano errori (usato dalla CI)" OFF)
+
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 add_compile_options(/utf-8 /W4)
+if(RECROSSHAIR_WERROR)
+  add_compile_options(/WX)
+endif()
 set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} /I\"${CMAKE_CURRENT_SOURCE_DIR}/src/app\" /I\"${CMAKE_CURRENT_BINARY_DIR}\"")
+
+# Versione dell'app: unica fonte per exe, risorse e updater.
+set(RECROSSHAIR_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${RECROSSHAIR_GENERATED_DIR}")
+configure_file(cmake/version.h.in "${RECROSSHAIR_GENERATED_DIR}/version.h" @ONLY)
+configure_file(cmake/version.rc.in "${RECROSSHAIR_GENERATED_DIR}/version.rc" @ONLY)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup(REQUIRES 6.5)
 
 add_library(recrosshair_common STATIC
   src/common/config.cpp
@@ -39,15 +53,19 @@ add_custom_command(
   VERBATIM
 )
 set_source_files_properties("${EMBEDDED_HOOK_RC}" PROPERTIES GENERATED TRUE)
+set_source_files_properties("${RECROSSHAIR_GENERATED_DIR}/version.rc" PROPERTIES GENERATED TRUE)
 
-add_executable(ReCrosshair WIN32
-  src/app/main.cpp
+qt_add_executable(ReCrosshair WIN32
+  src/app/qt_ui.cpp
   src/app/external_overlay.cpp
   src/app/injector.cpp
+  src/app/updater.cpp
   src/app/app.rc
+  "${RECROSSHAIR_GENERATED_DIR}/version.rc"
   "${EMBEDDED_HOOK_RC}"
 )
-target_link_libraries(ReCrosshair PRIVATE recrosshair_common comctl32 comdlg32 msimg32 dwmapi shell32 uxtheme)
+target_include_directories(ReCrosshair PRIVATE src "${RECROSSHAIR_GENERATED_DIR}")
+target_link_libraries(ReCrosshair PRIVATE recrosshair_common Qt6::Widgets shell32 dwmapi winhttp)
 target_link_options(ReCrosshair PRIVATE /MANIFEST:NO)
 add_dependencies(ReCrosshair ReCrosshairHook)
 
@@ -65,7 +83,12 @@ target_link_libraries(recrosshair_hook_test PRIVATE recrosshair_common d3d11 dxg
 add_executable(recrosshair_safety_test src/tests/safety_test.cpp src/app/injector.cpp)
 target_include_directories(recrosshair_safety_test PRIVATE src)
 
+add_executable(recrosshair_updater_test src/tests/updater_test.cpp src/app/updater.cpp)
+target_include_directories(recrosshair_updater_test PRIVATE src)
+target_link_libraries(recrosshair_updater_test PRIVATE winhttp shell32 ole32)
+
 enable_testing()
 add_test(NAME recrosshair_tests COMMAND recrosshair_tests)
 add_test(NAME recrosshair_hook_test COMMAND recrosshair_hook_test WORKING_DIRECTORY $<TARGET_FILE_DIR:recrosshair_hook_test>)
 add_test(NAME recrosshair_safety_test COMMAND recrosshair_safety_test)
+add_test(NAME recrosshair_updater_test COMMAND recrosshair_updater_test)

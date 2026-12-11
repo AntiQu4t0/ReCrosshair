@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Compila in Release e Debug con gli avvisi come errori e lancia i test.
+  build-test:
+    name: Build + test (${{ matrix.config }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Release, Debug]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Versione del progetto
+        id: version
+        shell: pwsh
+        run: |
+          $line = Select-String -Path CMakeLists.txt -Pattern 'project\(ReCrosshair VERSION ([0-9]+\.[0-9]+\.[0-9]+)')
+          if (-not $line) { Write-Host "::error::Versione non trovata in CMakeLists.txt"; exit 1 }
+          $version = $line.Matches[0].Groups[1].Value
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Versione del progetto: $version"
+
+      - name: Installa Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake --version
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRECROSSHAIR_WERROR=ON 2>&1 | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) { Get-Content configure.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build --config ${{ matrix.config }} --parallel 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content build.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+
+      - name: Test
+        shell: pwsh
+        run: |
+          # Il test dell'hook richiede una GPU: gira solo in locale.
+          ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -E recrosshair_hook_test 2>&1 | Tee-Object -FilePath test.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content test.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+
+      - name: Controlla le risorse dell'exe
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          $exe = "build/Release/ReCrosshair.exe"
+          if (-not (Test-Path $exe)) { Write-Host "::error::ReCrosshair.exe non trovato"; exit 1 }
+          $version = (Get-Item $exe).VersionInfo.FileVersion
+          Write-Host "FileVersion dell'exe: $version"
+          if ($version -ne "${{ steps.version.outputs.version }}") {
+            Write-Host "::error::La versione dell'exe ($version) non corrisponde a CMakeLists.txt (${{ steps.version.outputs.version }})"
+            exit 1
+          }
+
+      - name: Pacchetto portabile
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "build/Release/ReCrosshair.exe" dist/
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "dist/ReCrosshair.exe"
+          if (-not (Test-Path "dist/Qt6Widgets.dll")) { Write-Host "::error::windeployqt non ha copiato le DLL di Qt"; exit 1 }
+          Compress-Archive -Path "dist/*" -DestinationPath "ReCrosshair-${{ steps.version.outputs.version }}-win64.zip"
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Salva i log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-${{ matrix.config }}
+          path: |
+            configure.log
+            build.log
+            test.log
+          if-no-files-found: ignore
+
+      - name: Salva il pacchetto
+        if: matrix.config == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReCrosshair-${{ steps.version.outputs.version }}-win64
+          path: ReCrosshair-${{ steps.version.outputs.version }}-win64.zip
+          if-no-files-found: error
