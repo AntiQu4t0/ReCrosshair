@@ -52,6 +52,8 @@ jobs:
     name: Build statica + test + pubblicazione
     needs: verify
     runs-on: windows-2022
+    # Evita job appesi: senza timeout un download bloccato resta 6 ore.
+    timeout-minutes: 240
     env:
       QT_STATIC: C:\Qt\6.8.3\msvc2022_64_static
     steps:
@@ -69,28 +71,52 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\Qt\6.8.3\msvc2022_64_static
-          key: qt-static-6.8.3-msvc2022-x64-v1
+          key: qt-static-6.8.3-msvc2022-x64-v2
 
       - name: Compila Qt statico
         if: steps.qt-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          curl.exe -L --fail -o qtbase.tar.xz "https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz"
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Download di Qt fallito"; exit 1 }
+          # download.qt.io a volte non risponde: timeout, retry e specchio alternativo.
+          $urls = @(
+            "https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz",
+            "https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz"
+          )
+          $ok = $false
+          foreach ($u in $urls) {
+            Write-Host "Scarico $u"
+            curl.exe -L --fail --connect-timeout 20 --max-time 900 --retry 3 --retry-delay 5 -o qtbase.tar.xz $u
+            if ($LASTEXITCODE -eq 0 -and (Test-Path qtbase.tar.xz) -and ((Get-Item qtbase.tar.xz).Length -gt 10MB)) {
+              $ok = $true
+              break
+            }
+            Write-Host "Download fallito da $u, provo il prossimo."
+          }
+          if (-not $ok) { Write-Host "::error::Download di Qt fallito"; exit 1 }
           tar -xf qtbase.tar.xz
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Estrazione di Qt fallita"; exit 1 }
           Push-Location qtbase-everywhere-src-6.8.3
-          .\configure.bat -prefix "C:/Qt/6.8.3/msvc2022_64_static" -static -static-runtime -release -platform win32-msvc -nomake examples -nomake tests -no-icu 2>&1 | Tee-Object -FilePath ../configure-qt.log
+          # Output su file, non su pipe: Tee-Object rallenta molto le build native.
+          Write-Host "Configure di Qt..."
+          cmd /c ".\configure.bat -prefix C:/Qt/6.8.3/msvc2022_64_static -static -static-runtime -release -platform win32-msvc -nomake examples -nomake tests -no-icu > ..\configure-qt.log 2>&1"
           if ($LASTEXITCODE -ne 0) {
             Get-Content ../configure-qt.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
-          cmake --build . --parallel 2>&1 | Tee-Object -FilePath ../build-qt.log
+          Get-Content ../configure-qt.log -Tail 5
+          Write-Host "Build di Qt (circa un'ora)..."
+          cmd /c "cmake --build . --parallel > ..\build-qt.log 2>&1"
           if ($LASTEXITCODE -ne 0) {
             Get-Content ../build-qt.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
-          cmake --install . 2>&1 | Tee-Object -FilePath ../install-qt.log
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content ../build-qt.log -Tail 5
+          Write-Host "Installazione di Qt..."
+          cmd /c "cmake --install . > ..\install-qt.log 2>&1"
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content ../install-qt.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
           Pop-Location
 
       - name: Configure

@@ -20,7 +20,7 @@ Lo stesso file serve all'aggiornamento automatico delle versioni già installate
 - **Overlay esterna più pulita**: l'elenco processi e i pulsanti di iniezione compaiono solo
   con la modalità iniettata.
 - **Versione da una sola fonte**: `CMakeLists.txt` genera la versione dell'exe (proprietà del
-  file `1.1.0`) e quella mostrata nell'app.
+  file `1.1.1`) e quella mostrata nell'app.
 - **CI/CD**: build Release e Debug con avvisi come errori, test, controllo versione/exe,
   CodeQL e release automatica su tag con `SHA256SUMS.txt`.
 
