@@ -95,7 +95,7 @@ jobs:
 
       - name: Salva i log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-logs-${{ matrix.config }}
           path: |
@@ -106,7 +106,7 @@ jobs:
 
       - name: Salva il pacchetto
         if: matrix.config == 'Release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ReCrosshair-${{ steps.version.outputs.version }}-win64
           path: ReCrosshair-${{ steps.version.outputs.version }}-win64.zip
