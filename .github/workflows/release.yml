@@ -68,7 +68,7 @@ jobs:
       # La build statica di Qt costa circa un'ora: la cache la rende un caso raro.
       - name: Cache Qt statico
         id: qt-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\Qt\6.8.3\msvc2022_64_static
           key: qt-static-6.8.3-msvc2022-x64-v2
