@@ -95,22 +95,7 @@ const wchar_t* StyleName(int style) {
         case 7: return L"Dynamic Quad";
         case 8: return L"Static Square";
         case 9: return L"Static Quad";
-        default: return L"Sconosciuto";
-    }
-}
-
-int ShapeFromStyle(int style) {
-    switch (style) {
-        case 1:
-        case 3:
-        case 9:  // gli archi del quadrante sono approssimati con un anello
-            return kShapeCircle;
-        case 6:
-            return kShapeDot;
-        case 8:
-            return kShapeSquare;
-        default:
-            return kShapeCross;
+        default: return L"Unknown";
     }
 }
 
@@ -123,6 +108,9 @@ CrosshairConfig ImportBase(const CrosshairConfig& base) {
     config.tStyle = 0;
     config.outline = 0;
     config.outlineSize = 0.0f;
+    config.outlineHalf = 0;
+    config.outlineFixed = 0;
+    config.splitRatio = 1.0f;
     config.outlineColor = 0xFF000000u;
     config.dotEnabled = 0;
     config.dotSize = 2.0f;
@@ -135,6 +123,73 @@ CrosshairConfig ImportBase(const CrosshairConfig& base) {
     config.magic = kConfigMagic;
     config.version = kConfigVersion;
     return config;
+}
+
+// Applica lo stile CS2 (0-9) partendo dai valori grezzi del codice. rawGap e'
+// gia' limitato ai range del gioco; unit converte i pixel del codice nei pixel
+// di riferimento di CrosshairConfig (1080 / screenHeight).
+void ApplyCs2Style(CrosshairConfig* config, int style, bool dotFlag, bool tStyle, float splitRatio,
+                   int rawGap, int rawThickness, float unit) {
+    style = std::clamp(style, 0, 9);
+    config->shape = kShapeCross;
+    config->tStyle = 0;
+    config->dotEnabled = 0;
+    config->dotSize = 0.0f;
+    config->dotOpacity = 1.0f;
+    config->splitRatio = 1.0f;
+
+    const float gap = float(rawGap) * unit;
+    const float thickness = std::max(float(rawThickness), 0.0f) * unit;
+    config->inner.thickness = thickness;
+    const bool dot = (dotFlag || style == 6) && rawThickness > 0;
+    if (dot) {
+        config->dotEnabled = 1;
+        config->dotSize = thickness;
+    }
+    config->inner.gap = gap;
+
+    switch (style) {
+        case 0:  // Dynamic Cross: a riposo si chiude (lasciando spazio al dot)
+            config->shape = kShapeCross;
+            config->tStyle = tStyle ? 1 : 0;
+            config->inner.gap = dot ? thickness : 0.0f;
+            break;
+        case 1:  // Dynamic Circle: a riposo raggio 0 (o thickness con dot)
+            config->shape = kShapeCircle;
+            config->inner.gap = dot ? thickness : 0.0f;
+            break;
+        case 2:  // Dynamic Cross (legacy)
+            config->shape = kShapeCross;
+            config->tStyle = tStyle ? 1 : 0;
+            config->inner.gap = std::max(0.0f, gap);
+            break;
+        case 3:  // Static Circle: raggio minimo 1 px nel codice
+            config->shape = kShapeCircle;
+            config->inner.gap = std::max(1.0f, float(rawGap)) * unit;
+            break;
+        case 4:  // Static Cross
+        case 5:  // Static Cross (shot feedback)
+        case 7:  // Dynamic Quad: a riposo e' il cross normale
+            config->shape = kShapeCross;
+            config->tStyle = tStyle ? 1 : 0;
+            config->inner.gap = std::max(0.0f, gap);
+            break;
+        case 6:  // Dot Only
+            config->shape = kShapeDot;
+            config->inner.gap = 0.0f;
+            break;
+        case 8:  // Static Square
+            config->shape = kShapeSquare;
+            config->inner.gap = std::max(0.0f, gap);
+            break;
+        case 9:  // Static Quad: quattro archi centrati sulle diagonali
+            config->shape = kShapeQuad;
+            config->inner.gap = std::max(1.0f, float(rawGap)) * unit;
+            config->splitRatio = std::clamp(splitRatio, 0.0f, 1.0f);
+            break;
+        default:
+            break;
+    }
 }
 
 std::wstring FormatDetail(const wchar_t* format, ...) {
@@ -194,6 +249,9 @@ public:
 
     bool Has(const std::string& key) const { return values_.find(key) != values_.end(); }
 
+    // Le chiavi della sezione primaria che non conosciamo (errori di mira,
+    // movimento, moltiplicatori, ecc.) non cambiano il mirino a riposo.
+
     const std::string& Text(const std::string& key, const std::string& fallback) const {
         const auto it = values_.find(key);
         return it != values_.end() ? it->second : fallback;
@@ -219,7 +277,7 @@ private:
 
 ImportResult ImportValorant(const std::string& rawCode, const CrosshairConfig& base) {
     ImportResult result;
-    result.source = L"Valorant";
+    result.source = L"VALORANT";
     result.config = ImportBase(base);
 
     std::vector<std::string> tokens;
@@ -234,26 +292,33 @@ ImportResult ImportValorant(const std::string& rawCode, const CrosshairConfig& b
         start = end + 1;
     }
     if (tokens.empty() || tokens[0] != "0") {
-        result.detail = L"Non sembra un codice Valorant: deve iniziare con 0;P;.";
+        result.detail = L"This does not look like a VALORANT code: it must start with 0.";
         return result;
     }
+    // La sezione primaria P puo' mancare (es. "0" o "0;NAME;..." per il mirino
+    // di default, oppure "0;p;0;s;1;P;..."); in tal caso si usano i default.
     size_t section = tokens.size();
-    for (size_t i = 1; i < tokens.size(); ++i) {
-        if (tokens[i] == "P") {
-            section = i;
+    for (size_t t = 1; t < tokens.size(); ++t) {
+        if (tokens[t] == "P") {
+            section = t;
             break;
         }
     }
-    if (section == tokens.size()) {
-        result.detail = L"Codice Valorant senza sezione primaria P.";
-        return result;
+    size_t sectionStart = 1;
+    if (section != tokens.size()) {
+        sectionStart = section + 1;
+    } else {
+        while (sectionStart + 1 < tokens.size() &&
+               (tokens[sectionStart] == "s" || tokens[sectionStart] == "p" || tokens[sectionStart] == "S")) {
+            sectionStart += 2;  // opzioni avanzate prima della sezione primaria
+        }
     }
 
     std::map<std::string, std::string> values;
-    size_t i = section + 1;
+    size_t i = sectionStart;
     while (i + 1 < tokens.size()) {
         const std::string& key = tokens[i];
-        if (key == "A" || key == "S" || key == "P" || key.empty()) {
+        if (key == "A" || key == "S" || key == "P" || key == "NAME" || key.empty()) {
             break;
         }
         values[key] = tokens[i + 1];
@@ -265,44 +330,49 @@ ImportResult ImportValorant(const std::string& rawCode, const CrosshairConfig& b
     const int colorIndex = std::clamp(code.Integer("c", 0), 0, 8);
     uint32_t color = ValorantPalette(colorIndex);
     uint32_t custom = 0;
-    if (code.Has("u") && ParseHexColor(code.Text("u", ""), &custom)) {
+    if (colorIndex == 8 && code.Has("u") && ParseHexColor(code.Text("u", ""), &custom)) {
         color = custom;
     }
     config.color = color;
 
+    // Default del gioco: outline attivo 1 px, opacita' 0.5; dot spento 2 px.
     config.outline = code.Integer("h", 1) != 0 ? 1 : 0;
-    config.outlineSize = std::max(code.Number("t", 1.0f), 0.0f);
+    config.outlineSize = std::clamp(code.Number("t", 1.0f), 0.0f, 20.0f);
     const float outlineOpacity = std::clamp(code.Number("o", 0.5f), 0.0f, 1.0f);
     config.outlineColor = MakeColor(0, 0, 0, uint8_t(std::lround(outlineOpacity * 255.0f)));
+    config.outlineHalf = 0;
+    config.outlineFixed = 0;
 
     config.dotEnabled = code.Integer("d", 0) != 0 ? 1 : 0;
-    config.dotSize = std::max(code.Number("z", 2.0f), 0.0f);
+    config.dotSize = std::clamp(code.Number("z", 2.0f), 0.0f, 100.0f);
     config.dotOpacity = std::clamp(code.Number("a", 1.0f), 0.0f, 1.0f);
 
+    // Default interni: on, opacita' 0.8, lunghezza 6, spessore 2, offset 3.
     config.inner.enabled = code.Integer("0b", 1) != 0 ? 1 : 0;
     config.inner.length = std::max(code.Number("0l", 6.0f), 0.0f);
     config.inner.lengthVertical = code.Integer("0g", 0) != 0 ? std::max(code.Number("0v", 6.0f), 0.0f) : 0.0f;
-    config.inner.thickness = std::max(code.Number("0t", 2.0f), 0.5f);
+    config.inner.thickness = std::clamp(code.Number("0t", 2.0f), 0.0f, 100.0f);
     config.inner.gap = code.Number("0o", 3.0f);
     config.inner.opacity = std::clamp(code.Number("0a", 0.8f), 0.0f, 1.0f);
-    config.inner.lengthVertical = config.inner.lengthVertical > 0.0f ? config.inner.lengthVertical : 0.0f;
 
-    config.outer.enabled = code.Integer("1b", 0) != 0 ? 1 : 0;
-    config.outer.length = std::max(code.Number("1l", 6.0f), 0.0f);
-    config.outer.lengthVertical = code.Integer("1g", 0) != 0 ? std::max(code.Number("1v", 6.0f), 0.0f) : 0.0f;
-    config.outer.thickness = std::max(code.Number("1t", 2.0f), 0.5f);
-    config.outer.gap = code.Number("1o", 3.0f);
-    config.outer.opacity = std::clamp(code.Number("1a", 0.8f), 0.0f, 1.0f);
+    // Default esterni: attivi, opacita' 0.35, lunghezza 2, spessore 2, offset 10.
+    config.outer.enabled = code.Integer("1b", 1) != 0 ? 1 : 0;
+    config.outer.length = std::max(code.Number("1l", 2.0f), 0.0f);
+    config.outer.lengthVertical = code.Integer("1g", 0) != 0 ? std::max(code.Number("1v", 2.0f), 0.0f) : 0.0f;
+    config.outer.thickness = std::clamp(code.Number("1t", 2.0f), 0.0f, 100.0f);
+    config.outer.gap = code.Number("1o", 10.0f);
+    config.outer.opacity = std::clamp(code.Number("1a", 0.35f), 0.0f, 1.0f);
 
     // In Valorant le misure sono pixel assoluti: non scalano con la risoluzione.
     config.resolutionMode = kAbsolutePixels;
     config.referenceHeight = 1080.0f;
     config.shape = kShapeCross;
     config.tStyle = 0;
+    config.splitRatio = 1.0f;
 
     result.ok = true;
-    result.detail = FormatDetail(L"Valorant · %s · linee %.1f×%.1f px · gap %.1f px",
-                                 config.inner.enabled ? L"linee interne attive" : L"linee interne spente",
+    result.detail = FormatDetail(L"VALORANT · %s · lines %.1f×%.1f px · gap %.1f px",
+                                 config.inner.enabled ? L"inner lines on" : L"inner lines off",
                                  config.inner.length, config.inner.thickness, config.inner.gap);
     return result;
 }
@@ -310,17 +380,6 @@ ImportResult ImportValorant(const std::string& rawCode, const CrosshairConfig& b
 // ---------------------------------------------------------------------------
 // CS2 / CS:GO
 // ---------------------------------------------------------------------------
-
-void ApplyCommonStyle(CrosshairConfig* config, int style, bool dot, bool tStyle) {
-    config->shape = ShapeFromStyle(style);
-    config->tStyle = tStyle ? 1 : 0;
-    config->dotEnabled = (dot || style == 6) ? 1 : 0;
-    config->dotSize = std::max(config->inner.thickness, 0.5f);
-    config->dotOpacity = 1.0f;
-    if (style == 6) {
-        config->dotEnabled = 1;
-    }
-}
 
 ImportResult ImportLegacyV1(const std::vector<uint8_t>& b, const CrosshairConfig& base) {
     ImportResult result;
@@ -333,23 +392,34 @@ ImportResult ImportLegacyV1(const std::vector<uint8_t>& b, const CrosshairConfig
     config.color = MakeColor(b[4], b[5], b[6], alpha);
 
     const float legacyScale = 1080.0f / 480.0f;
+    const float thickness = std::max(float(b[12]) / 10.0f, 0.0f) * legacyScale;
     config.inner.length = std::max(float(b[14]) / 10.0f, 0.0f) * legacyScale;
-    config.inner.thickness = std::max(float(b[12]) / 10.0f, 0.1f) * legacyScale;
+    config.inner.thickness = thickness;
     config.inner.gap = float(int8_t(b[2])) / 10.0f * legacyScale;
     config.inner.opacity = 1.0f;
 
     config.outline = (b[10] & 0x08) != 0 ? 1 : 0;
     config.outlineSize = std::max(float(b[3]) / 2.0f, 0.0f) * legacyScale;
+    config.outlineHalf = 0;
+    config.outlineFixed = 0;
     config.outlineColor = 0xFF000000u;
 
+    // In CS:GO tutti gli stili 0-5 sono a croce: 0 default, 1 default statico,
+    // 2 classic, 3 classic dinamico, 4 classic statico, 5 legacy.
     const int style = (b[13] >> 1) & 0x07;
-    ApplyCommonStyle(&config, style, (b[13] & 0x10) != 0, (b[13] & 0x80) != 0);
-    config.dotEnabled = (b[13] & 0x10) != 0 ? 1 : 0;
+    const bool tStyle = (b[13] & 0x80) != 0;
+    const bool dot = (b[13] & 0x10) != 0 && thickness > 0.01f;
+    config.shape = kShapeCross;
+    config.splitRatio = 1.0f;
+    config.tStyle = tStyle ? 1 : 0;
+    config.dotEnabled = dot ? 1 : 0;
+    config.dotSize = thickness;
+    config.dotOpacity = 1.0f;
     config.referenceHeight = 1080.0f;
     config.resolutionMode = kScaleWithHeight;
 
     result.ok = true;
-    result.detail = FormatDetail(L"CS:GO legacy v1 · stile %s · gap %.1f px · linee %.1f×%.1f px",
+    result.detail = FormatDetail(L"CS:GO legacy v1 · style %s · gap %.1f px · lines %.1f×%.1f px",
                                  StyleName(style), config.inner.gap, config.inner.length,
                                  config.inner.thickness);
     return result;
@@ -365,31 +435,33 @@ ImportResult ImportLegacyV34(const std::vector<uint8_t>& b, bool v4, const Cross
                           (uint32_t(b[13]) << 24);
     const uint16_t screenHeight = uint16_t(b[14]) | (uint16_t(b[15]) << 8);
     if (screenHeight == 0) {
-        result.detail = L"Codice CS2 non valido: altezza schermo 0.";
+        result.detail = L"Invalid CS2 code: screen height 0.";
         return result;
     }
     const float normalize = 1080.0f / float(std::max<int>(screenHeight, 240));
-    const int style = b[2] & 0x0f;
+    const int style = std::min(9, int(b[2] & 0x0f));
     const bool dot = (b[2] & 0x40) != 0;
     const bool tStyle = (b[2] & 0x80) != 0;
-    const int outlineMode = v4 ? int((bits >> 28) & 0x03) : ((b[2] & 0x20) != 0 ? 1 : 0);
+    const int outlineMode = v4 ? std::clamp(int((bits >> 28) & 0x03), 0, 2)
+                               : ((b[2] & 0x20) != 0 ? 1 : 0);
+    const float splitRatio = std::clamp(float((bits >> 16) & 0x7f) / 100.0f, 0.0f, 1.0f);
 
     config.color = MakeColor(b[3], b[4], b[5], b[6]);
-    config.inner.gap = float(b[7]) * normalize;
     config.inner.length = std::max(float(b[8]) * normalize, 0.0f);
-    config.inner.thickness = std::max(float((bits >> 23) & 0x1f) * normalize, 0.1f);
     config.inner.opacity = 1.0f;
-
-    config.outline = outlineMode != 0 ? 1 : 0;
-    config.outlineSize = 1.0f * normalize;  // "one pixel all round" nel nuovo sistema
     config.outlineColor = 0xFF000000u;
 
-    ApplyCommonStyle(&config, style, dot, tStyle);
+    ApplyCs2Style(&config, style, dot, tStyle, splitRatio, int(b[7]), int((bits >> 23) & 0x1f), normalize);
+
+    config.outline = outlineMode != 0 ? 1 : 0;
+    config.outlineHalf = outlineMode == 2 ? 1 : 0;
+    config.outlineFixed = 1;
+    config.outlineSize = 1.0f;
     config.referenceHeight = 1080.0f;
     config.resolutionMode = kScaleWithHeight;
 
     result.ok = true;
-    result.detail = FormatDetail(L"%s · stile %s · gap %.1f px · linee %.1f×%.1f px (da %upx)",
+    result.detail = FormatDetail(L"%s · style %s · gap %.1f px · lines %.1f×%.1f px (from %upx)",
                                  v4 ? L"CS2 legacy v4" : L"CS2 legacy v3", StyleName(style),
                                  config.inner.gap, config.inner.length, config.inner.thickness,
                                  unsigned(screenHeight));
@@ -402,38 +474,43 @@ ImportResult ImportCs2V1(const std::vector<uint8_t>& b, const CrosshairConfig& b
     result.config = ImportBase(base);
     CrosshairConfig& config = result.config;
 
-    const uint16_t screenHeight = uint16_t(b[2]) | (uint16_t(b[3]) << 8);
-    if (screenHeight == 0) {
-        result.detail = L"Codice CS2 non valido: altezza schermo 0.";
+    const uint16_t authoredHeight = uint16_t(b[2]) | (uint16_t(b[3]) << 8);
+    if (authoredHeight == 0) {
+        result.detail = L"Invalid CS2 code: screen height 0.";
         return result;
     }
-    const float normalize = 1080.0f / float(std::max<int>(screenHeight, 240));
-    const int style = b[4] & 0x1f;
+    const uint16_t screenHeight = std::max<uint16_t>(authoredHeight, 240);
+    const float normalize = 1080.0f / float(screenHeight);
+    const int style = std::min(9, int(b[4] & 0x1f));
     const bool dot = (b[4] & 0x40) != 0;
     const bool tStyle = (b[4] & 0x80) != 0;
     const int outlineMode = std::clamp(int(b[13] >> 6), 0, 2);
 
+    const uint32_t packed = uint32_t(b[18]) | (uint32_t(b[19]) << 8) | (uint32_t(b[20]) << 16) |
+                            (uint32_t(b[21]) << 24);
+    const float splitRatio = std::clamp(float((packed >> 21) & 0x7f) / 100.0f, 0.0f, 1.0f);
+    const int rawThickness = std::min(32, int(b[13] & 0x3f));
+    const int rawGap = std::clamp(int(int16_t(uint16_t(b[14]) | (uint16_t(b[15]) << 8))), -3840, 3840);
+    const int rawLength = int(b[16]);
+
     config.color = MakeColor(b[5], b[6], b[7], b[8]);
     config.outlineColor = MakeColor(b[9], b[10], b[11], b[12]);
-    config.inner.thickness = std::max(float(b[13] & 0x3f) * normalize, 0.1f);
-    const int16_t rawGap = int16_t(uint16_t(b[14]) | (uint16_t(b[15]) << 8));
-    config.inner.gap = float(rawGap) * normalize;
-    config.inner.length = std::max(float(b[16]) * normalize, 0.0f);
+    config.inner.length = std::max(float(rawLength) * normalize, 0.0f);
     config.inner.opacity = 1.0f;
 
-    config.outline = outlineMode != 0 ? 1 : 0;
-    config.outlineSize = 1.0f * normalize;
-    if (outlineMode == 2) {
-        // Contorno "half": qui viene disegnato pieno, ma più sottile.
-        config.outlineSize = 0.75f * normalize;
-    }
+    ApplyCs2Style(&config, style, dot, tStyle, splitRatio, rawGap, rawThickness, normalize);
 
-    ApplyCommonStyle(&config, style, dot, tStyle);
+    // Contorno CS2: 1 px a schermo, indipendente dalla risoluzione; la modalita'
+    // 2 e' il "half outline" (solo sopra e a sinistra).
+    config.outline = outlineMode != 0 ? 1 : 0;
+    config.outlineHalf = outlineMode == 2 ? 1 : 0;
+    config.outlineFixed = 1;
+    config.outlineSize = 1.0f;
     config.referenceHeight = 1080.0f;
     config.resolutionMode = kScaleWithHeight;
 
     result.ok = true;
-    result.detail = FormatDetail(L"CS2 2026 · stile %s · gap %.1f px · linee %.1f×%.1f px (da %upx)",
+    result.detail = FormatDetail(L"CS2 2026 · style %s · gap %.1f px · lines %.1f×%.1f px (from %upx)",
                                  StyleName(style), config.inner.gap, config.inner.length,
                                  config.inner.thickness, unsigned(screenHeight));
     return result;
@@ -452,25 +529,25 @@ ImportResult ImportCs2(const std::string& rawCode, const CrosshairConfig& base) 
     if (StartsWith(compact, "CSGO")) {
         const std::string digits = compact.substr(4);
         if (digits.size() != 25) {
-            result.detail = L"Codice CSGO non valido: servono 25 caratteri utili.";
+            result.detail = L"Invalid CSGO code: 25 data characters needed.";
             return result;
         }
         std::vector<uint8_t> bytes;
         if (!Base57ToBytes(digits, 18, &bytes)) {
-            result.detail = L"Codice CSGO non valido: contiene caratteri non ammessi.";
+            result.detail = L"Invalid CSGO code: it contains characters that are not allowed.";
             return result;
         }
         if (!ValidChecksum(bytes)) {
-            result.detail = L"Codice CSGO non valido: checksum errato.";
+            result.detail = L"Invalid CSGO code: wrong checksum.";
             return result;
         }
         switch (bytes[1]) {
             case 1: return ImportLegacyV1(bytes, base);
             case 3: return ImportLegacyV34(bytes, false, base);
             case 4: return ImportLegacyV34(bytes, true, base);
-            case 2: result.detail = L"La versione 2 dei codici CS2 non e' mai stata pubblicata."; return result;
+            case 2: result.detail = L"Version 2 of CS2 codes was never released."; return result;
             default:
-                result.detail = L"Versione del codice CSGO non supportata.";
+                result.detail = L"Unsupported CSGO code version.";
                 return result;
         }
     }
@@ -479,22 +556,22 @@ ImportResult ImportCs2(const std::string& rawCode, const CrosshairConfig& base) 
         const std::string digits = compact.substr(2);
         std::vector<uint8_t> bytes;
         if (!Base57ToBytes(digits, 32, &bytes)) {
-            result.detail = L"Codice CS2 non valido: contiene caratteri non ammessi.";
+            result.detail = L"Invalid CS2 code: it contains characters that are not allowed.";
             return result;
         }
         if (!ValidChecksum(bytes)) {
-            result.detail = L"Codice CS2 non valido: checksum errato.";
+            result.detail = L"Invalid CS2 code: wrong checksum.";
             return result;
         }
         if (bytes[1] != 1) {
-            result.detail = L"Versione del nuovo codice CS2 non supportata.";
+            result.detail = L"Unsupported new CS2 code version.";
             return result;
         }
         return ImportCs2V1(bytes, base);
     }
 
-    result.detail = L"Formato non riconosciuto. Incolla un codice Valorant (0;P;...), "
-                    L"CS2 (CS...) o CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX.";
+    result.detail = L"Unrecognized format. Paste a VALORANT code (0;P;...), "
+                    L"a CS2 code (CS...) or CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX.";
     return result;
 }
 
@@ -504,10 +581,10 @@ ImportResult ImportCrosshairCode(const std::string& code, const CrosshairConfig&
     const std::string trimmed = Trim(code);
     if (trimmed.empty()) {
         ImportResult empty;
-        empty.detail = L"Nessun codice inserito.";
+        empty.detail = L"No code entered.";
         return empty;
     }
-    if (StartsWith(trimmed, "0;") || trimmed.find(";P;") != std::string::npos) {
+    if (trimmed == "0" || StartsWith(trimmed, "0;") || trimmed.find(";P;") != std::string::npos) {
         return ImportValorant(trimmed, base);
     }
     return ImportCs2(trimmed, base);

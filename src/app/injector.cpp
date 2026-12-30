@@ -57,7 +57,7 @@ std::wstring Win32Error(DWORD code) {
     const DWORD length = FormatMessageW(
         FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
         nullptr, code, 0, reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
-    std::wstring message = length ? std::wstring(buffer, length) : L"errore sconosciuto";
+    std::wstring message = length ? std::wstring(buffer, length) : L"unknown error";
     if (buffer) {
         LocalFree(buffer);
     }
@@ -102,13 +102,13 @@ bool IsProtectedGameName(const std::wstring& processName) {
 bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstring* error) {
     if (!process || dllPath.empty()) {
         if (error) {
-            *error = L"Parametri di iniezione non validi.";
+            *error = L"Invalid injection parameters.";
         }
         return false;
     }
     if (GetFileAttributesW(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         if (error) {
-            *error = L"ReCrosshairHook.dll non trovata accanto a ReCrosshair.exe.";
+            *error = L"ReCrosshairHook.dll not found next to ReCrosshair.exe.";
         }
         return false;
     }
@@ -116,8 +116,8 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
     std::wstring antiCheat;
     if (FindRunningAntiCheat(&antiCheat)) {
         if (error) {
-            *error = L"Anti-cheat rilevato (" + antiCheat +
-                     L"): iniezione bloccata per sicurezza. Usa l'overlay esterno.";
+            *error = L"Anti-cheat detected (" + antiCheat +
+                     L"): injection blocked for safety. Use the external overlay.";
         }
         return false;
     }
@@ -129,7 +129,7 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
         if (IsProtectedGameName(targetName)) {
             if (error) {
                 *error = L"\"" + targetName +
-                         L"\" è un gioco protetto da anti-cheat: iniezione bloccata. Usa l'overlay esterno.";
+                         L"\" is a game protected by anti-cheat: injection blocked. Use the external overlay.";
             }
             return false;
         }
@@ -139,15 +139,15 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
     void* remote = VirtualAllocEx(process, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote) {
         if (error) {
-            *error = L"VirtualAllocEx fallita: " + Win32Error(GetLastError()) +
-                     L" (avvia ReCrosshair come amministratore).";
+            *error = L"VirtualAllocEx failed: " + Win32Error(GetLastError()) +
+                     L" (run ReCrosshair as administrator).";
         }
         return false;
     }
 
     if (!WriteProcessMemory(process, remote, dllPath.c_str(), bytes, nullptr)) {
         if (error) {
-            *error = L"WriteProcessMemory fallita: " + Win32Error(GetLastError());
+            *error = L"WriteProcessMemory failed: " + Win32Error(GetLastError());
         }
         VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         return false;
@@ -158,7 +158,7 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
         GetProcAddress(kernel32, "LoadLibraryW"));
     if (!loadLibrary) {
         if (error) {
-            *error = L"LoadLibraryW non trovata in kernel32.";
+            *error = L"LoadLibraryW not found in kernel32.";
         }
         VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         return false;
@@ -167,8 +167,8 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
     HANDLE thread = CreateRemoteThread(process, nullptr, 0, loadLibrary, remote, 0, nullptr);
     if (!thread) {
         if (error) {
-            *error = L"CreateRemoteThread fallita: " + Win32Error(GetLastError()) +
-                     L" (anti-cheat o architettura diversa?).";
+            *error = L"CreateRemoteThread failed: " + Win32Error(GetLastError()) +
+                     L" (anti-cheat or wrong architecture?).";
         }
         VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         return false;
@@ -182,8 +182,9 @@ bool InjectDllIntoProcess(HANDLE process, const std::wstring& dllPath, std::wstr
 
     if (exitCode == 0) {
         if (error) {
-            *error = L"LoadLibraryW nel processo remoto e' fallita. Se il gioco usa un anti-cheat "
-                     L"kernel (Vanguard, VAC, EAC) l'iniezione viene bloccata: usa l'overlay esterno.";
+            *error = L"LoadLibraryW in the remote process failed. If the game uses a kernel "
+                     L"anti-cheat (Vanguard, VAC, EAC), injection is blocked: use the external "
+                     L"overlay.";
         }
         return false;
     }
@@ -194,7 +195,7 @@ bool LaunchAndInject(const std::wstring& exePath, const std::wstring& dllPath, D
                      std::wstring* error) {
     if (exePath.empty() || GetFileAttributesW(exePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         if (error) {
-            *error = L"Eseguibile non trovato.";
+            *error = L"Executable not found.";
         }
         return false;
     }
@@ -202,8 +203,8 @@ bool LaunchAndInject(const std::wstring& exePath, const std::wstring& dllPath, D
     std::wstring antiCheat;
     if (FindRunningAntiCheat(&antiCheat)) {
         if (error) {
-            *error = L"Anti-cheat rilevato (" + antiCheat +
-                     L"): iniezione bloccata per sicurezza. Usa l'overlay esterno.";
+            *error = L"Anti-cheat detected (" + antiCheat +
+                     L"): injection blocked for safety. Use the external overlay.";
         }
         return false;
     }
@@ -211,7 +212,7 @@ bool LaunchAndInject(const std::wstring& exePath, const std::wstring& dllPath, D
     if (IsProtectedGameName(targetName)) {
         if (error) {
             *error = L"\"" + targetName +
-                     L"\" è un gioco protetto da anti-cheat: iniezione bloccata. Usa l'overlay esterno.";
+                     L"\" is a game protected by anti-cheat: injection blocked. Use the external overlay.";
         }
         return false;
     }
@@ -233,7 +234,7 @@ bool LaunchAndInject(const std::wstring& exePath, const std::wstring& dllPath, D
                         CREATE_SUSPENDED, nullptr, directory.empty() ? nullptr : directory.c_str(),
                         &startup, &process)) {
         if (error) {
-            *error = L"CreateProcess fallita: " + Win32Error(GetLastError());
+            *error = L"CreateProcess failed: " + Win32Error(GetLastError());
         }
         return false;
     }
@@ -250,7 +251,7 @@ bool LaunchAndInject(const std::wstring& exePath, const std::wstring& dllPath, D
 
     if (!injected) {
         if (error) {
-            *error = L"Il gioco e' partito ma l'iniezione e' fallita: " + injectError;
+            *error = L"The game started but injection failed: " + injectError;
         }
         return false;
     }

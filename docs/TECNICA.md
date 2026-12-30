@@ -1,128 +1,128 @@
-# ReCrosshair — come funziona
+# ReCrosshair — how it works
 
-Questa guida spiega il "come" e il "perché" delle scelte tecniche di ReCrosshair: overlay
-trasparente, hook DXGI, rendering D3D11, memoria condivisa, rasterizzazione e decodifica dei
-codici. È pensata per chi vuole capire, modificare o estendere il programma.
+This guide explains the "how" and "why" behind ReCrosshair's technical choices: transparent
+overlay, DXGI hook, D3D11 rendering, shared memory, rasterization and code decoding. It is
+meant for anyone who wants to understand, modify or extend the program.
 
-## 1. Il problema: overlay sopra un gioco
+## 1. The problem: an overlay over a game
 
-Su Windows un'applicazione normale non può semplicemente "stare sopra" a un gioco in
-fullscreen. Ci sono tre scenari:
+On Windows a normal application cannot simply "stay on top" of a fullscreen game. There are
+three scenarios:
 
-1. **Finestra / borderless fullscreen** — il gioco è una normale finestra senza bordi;
-   DWM (Desktop Window Manager) compone tutte le finestre e una finestra `WS_EX_TOPMOST`
-   trasparente appare sopra al gioco. È il caso più semplice.
-2. **Fullscreen con "Ottimizzazioni schermo intero" (FSO)** — il gioco chiede il fullscreen
-   esclusivo, ma Windows 10/11 lo converte in un flip model composto da DWM. Una finestra
-   topmost viene ancora composta sopra, anche se può interrompere l'independent flip. È il
-   comportamento predefinito per la maggior parte dei giochi moderni.
-3. **Fullscreen esclusivo vero (legacy)** — il gioco prende il controllo del display
-   (`SetFullscreenState`, cambio modalità video) e DWM non compone più il desktop. Nessuna
-   finestra esterna può apparire. L'unico modo è disegnare **dentro** il frame del gioco,
-   cioè agganciare la sua API di presentazione.
+1. **Windowed / borderless fullscreen** — the game is a normal window without borders; DWM
+   (Desktop Window Manager) composes all windows and a transparent `WS_EX_TOPMOST` window
+   appears above the game. This is the simplest case.
+2. **Fullscreen with "Fullscreen optimizations" (FSO)** — the game asks for exclusive
+   fullscreen, but Windows 10/11 turns it into a flip model composed by DWM. A topmost window
+   is still composed above it, even if it can break independent flip. This is the default
+   behaviour for most modern games.
+3. **True exclusive fullscreen (legacy)** — the game takes control of the display
+   (`SetFullscreenState`, video mode change) and DWM no longer composes the desktop. No
+   external window can appear. The only way is to draw **inside** the game frame, that is,
+   hook its presentation API.
 
-ReCrosshair implementa entrambe le strade: la finestra layered per 1 e 2, la DLL con hook DXGI
-per 3 (e per chi preferisce un overlay che faccia parte del frame).
+ReCrosshair implements both paths: the layered window for 1 and 2, the DLL with a DXGI hook
+for 3 (and for those who prefer an overlay that is part of the frame).
 
-## 2. Overlay esterno: finestra layered
+## 2. External overlay: layered window
 
-La finestra è creata così:
+The window is created like this:
 
 ```text
 WS_POPUP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST |
 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
 ```
 
-- `WS_EX_LAYERED` + `UpdateLayeredWindow` permettono il disegno per-pixel con alpha
-  premultiplied.
-- `WS_EX_TRANSPARENT` rende i click trasparenti; `WM_NCHITTEST` restituisce `HTTRANSPARENT`
-  e `WM_MOUSEACTIVATE` restituisce `MA_NOACTIVATE`.
-- `WS_EX_NOACTIVATE` e `WS_EX_TOOLWINDOW` evitano che la finestra rubi il focus o compaia in
-  Alt+Tab.
-- `WS_EX_TOPMOST` più un timer ogni 2 secondi che riporta la finestra in cima
-  (`SetWindowPos(HWND_TOPMOST, ...)`) per difendersi dai giochi che si mettono in primo piano
-  da soli.
+- `WS_EX_LAYERED` + `UpdateLayeredWindow` allow per-pixel drawing with premultiplied alpha.
+- `WS_EX_TRANSPARENT` makes clicks transparent; `WM_NCHITTEST` returns `HTTRANSPARENT` and
+  `WM_MOUSEACTIVATE` returns `MA_NOACTIVATE`.
+- `WS_EX_NOACTIVATE` and `WS_EX_TOOLWINDOW` prevent the window from stealing focus or showing
+  up in Alt+Tab.
+- `WS_EX_TOPMOST` plus a timer every 2 seconds that brings the window back to the top
+  (`SetWindowPos(HWND_TOPMOST, ...)`) to defend against games that bring themselves to the
+  foreground on their own.
 
-Il contenuto è un DIB a 32 bit BGRA **premultiplied**, grande esattamente quanto il mirino e
-centrato sul monitor scelto. `UpdateLayeredWindow` copia il DIB nel layer della finestra e
-aggiorna posizione/dimensione. Non serve ridisegnare l'intero schermo: la finestra è piccola
-e cambia solo quando cambia la configurazione.
+The content is a 32-bit BGRA **premultiplied** DIB, exactly as big as the crosshair and
+centred on the selected monitor. `UpdateLayeredWindow` copies the DIB into the window layer
+and updates position/size. There is no need to redraw the whole screen: the window is small
+and changes only when the configuration changes.
 
-La finestra è un `WS_POPUP` senza bordo: la dimensione del client coincide con il bitmap.
-Il processo è **PerMonitorV2** e le coordinate sono in pixel fisici, così il mirino è 1:1
-sullo schermo indipendentemente dal DPI.
+The window is a borderless `WS_POPUP`: the client size matches the bitmap. The process is
+**PerMonitorV2** and coordinates are in physical pixels, so the crosshair is 1:1 on screen
+regardless of DPI.
 
-Limite intrinseco: quando un gioco entra in fullscreen esclusivo, la composizione DWM viene
-bypassata e la finestra sparisce. Non c'è modo di aggirarlo dall'esterno.
+Inherent limit: when a game enters exclusive fullscreen, DWM composition is bypassed and the
+window disappears. There is no way around it from the outside.
 
-### Tray e chiusura in background
+### Tray and background close
 
-`WM_CLOSE` non distrugge la finestra: salva le impostazioni, chiama `ShowWindow(SW_HIDE)` e
-mostra un balloon informativo una sola volta. L'app resta nel processo e l'overlay continua a
-funzionare. L'icona è creata con `Shell_NotifyIconW(NIM_ADD)` e `uCallbackMessage = WM_APP + 1`;
-il callback apre un menu `TrackPopupMenu` con "Apri ReCrosshair", "Attiva/Disattiva crosshair"
-(`MF_CHECKED` se attivo) ed "Esci". Il toggle invoca la stessa `ToggleOverlay()` del pulsante,
-quindi aggiorna la memoria condivisa e l'overlay anche a finestra nascosta. `TaskbarCreated`
-ricrea l'icona se Explorer si riavvia; non viene registrata alcuna hotkey globale.
+The Qt interface keeps the same behaviour with `QSystemTrayIcon`: closing the window (`X`)
+saves the settings, hides the window and lets the app and the overlay keep running. The tray
+icon opens a menu with "Open ReCrosshair", "Turn crosshair on / Turn crosshair off" (checked
+when on) and "Quit". The toggle calls the same `ToggleOverlay()` as the Overlay page button, so
+it updates the shared memory and the overlay even when the window is hidden. A balloon message
+explains, the first time only, that ReCrosshair stays in the background. No global hotkey is
+registered. In **Injected** mode the toggle stays disabled until a DLL has been injected into
+a process, because the overlay cannot appear without it.
 
-## 3. Iniezione della DLL
+## 3. DLL injection
 
-Per il fullscreen esclusivo ReCrosshair carica `ReCrosshairHook.dll` nel processo del gioco:
+For exclusive fullscreen ReCrosshair loads `ReCrosshairHook.dll` into the game process:
 
-1. Se il gioco non è ancora partito: `CreateProcessW` con `CREATE_SUSPENDED`, così la DLL
-   entra prima che il gioco crei il device grafico.
-2. `VirtualAllocEx` + `WriteProcessMemory` per scrivere il percorso della DLL nel processo
-   remoto.
-3. `CreateRemoteThread(LoadLibraryW, percorso)` e attesa della fine del thread.
-4. `ResumeThread` per far partire il gioco.
+1. If the game has not started yet: `CreateProcessW` with `CREATE_SUSPENDED`, so the DLL enters
+   before the game creates the graphics device.
+2. `VirtualAllocEx` + `WriteProcessMemory` to write the DLL path into the remote process.
+3. `CreateRemoteThread(LoadLibraryW, path)` and wait for the thread to finish.
+4. `ResumeThread` to start the game.
 
-Per un gioco già avviato si apre il processo con `OpenProcess` e si esegue lo stesso
-`CreateRemoteThread`. Servono i diritti `PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
-PROCESS_VM_WRITE | PROCESS_VM_READ`: se il gioco è elevato, ReCrosshair deve essere elevato.
+For an already running game, the process is opened with `OpenProcess` and the same
+`CreateRemoteThread` is executed. The rights `PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
+PROCESS_VM_WRITE | PROCESS_VM_READ` are needed: if the game is elevated, ReCrosshair must be
+elevated too.
 
-La DLL ha lo stesso bitness del gioco: ReCrosshair è x64 e quindi supporta solo giochi x64. Il
-controllo `IsWow64Process` blocca i processi a 32 bit prima di tentare l'iniezione.
+The DLL has the same bitness as the game: ReCrosshair is x64 and therefore supports only x64
+games. The `IsWow64Process` check blocks 32-bit processes before trying injection.
 
-`DllMain` non fa nulla di pesante: crea un thread che inizializza il logging, apre la memoria
-condivisa e installa l'hook. È importante perché `DllMain` gira sotto il loader lock e
-chiamare D3D lì dentro è una cattiva idea.
+`DllMain` does nothing heavy: it creates a thread that initializes logging, opens the shared
+memory and installs the hook. This matters because `DllMain` runs under the loader lock and
+calling D3D there is a bad idea.
 
-## 4. Hook di DXGI Present
+## 4. DXGI Present hook
 
-La DLL non usa un hook inline con trampolino: patcha la **vtable** degli oggetti
-`IDXGISwapChain` del processo. È una tecnica più semplice e sufficiente.
+The DLL does not use an inline hook with a trampoline: it patches the **vtable** of the
+process's `IDXGISwapChain` objects. It is a simpler technique and sufficient.
 
-### Trovare la vtable
+### Finding the vtable
 
-La DLL crea due swapchain "dummy" nascoste, una con `DXGI_SWAP_EFFECT_DISCARD` (modello
-bitblt) e una con `DXGI_SWAP_EFFECT_FLIP_DISCARD` (modello flip), per intercettare entrambe
-le possibili vtable di DXGI. Per ognuna:
+The DLL creates two hidden "dummy" swapchains, one with `DXGI_SWAP_EFFECT_DISCARD` (bitblt
+model) and one with `DXGI_SWAP_EFFECT_FLIP_DISCARD` (flip model), to intercept both possible
+DXGI vtables. For each one:
 
 ```cpp
 void** vtable = *reinterpret_cast<void***>(swapChain);
 ```
 
-Gli indici usati sono quelli di `IDXGISwapChain`:
+The indices used are those of `IDXGISwapChain`:
 
-| Indice | Metodo |
+| Index | Method |
 | --- | --- |
 | 8 | `Present` |
-| 22 | `Present1` (da `IDXGISwapChain1`) |
+| 22 | `Present1` (from `IDXGISwapChain1`) |
 
-La vtable è un array di puntatori a funzione in `dxgi.dll`, condiviso da tutte le swapchain
-della stessa classe nel processo. Patchare la vtable **funziona anche se il gioco ha già
-creato la sua swapchain**, perché il puntatore alla vtable è lo stesso. Non serve iniettare
-prima della creazione del device (anche se è comunque meglio).
+The vtable is an array of function pointers in `dxgi.dll`, shared by all swapchains of the
+same class in the process. Patching the vtable **works even if the game has already created
+its swapchain**, because the vtable pointer is the same. There is no need to inject before
+the device is created (even if it is better anyway).
 
-### Patch e chiamata dell'originale
+### Patch and call the original
 
-`VirtualProtect` rende scrivibile la pagina della vtable, si salvano i puntatori originali,
-si sostituiscono le due entry con `HookPresent`/`HookPresent1`, poi si ripristina la
-protezione. L'hook è per processo, non globale: non tocca altri giochi.
+`VirtualProtect` makes the vtable page writable, the original pointers are saved, the two
+entries are replaced with `HookPresent`/`HookPresent1`, then the protection is restored. The
+hook is per process, not global: it does not touch other games.
 
-Ogni detour deve chiamare la funzione originale. Poiché possono esistere vtable distinte, la
-DLL tiene un piccolo array (massimo 4) di `{vtable, originalPresent, originalPresent1}` e
-cerca l'originale in base al `*reinterpret_cast<void***>(swapChain)` dell'oggetto ricevuto:
+Every detour must call the original function. Since distinct vtables can exist, the DLL keeps
+a small array (maximum 4) of `{vtable, originalPresent, originalPresent1}` and looks up the
+original from the received object's `*reinterpret_cast<void***>(swapChain)`:
 
 ```cpp
 HRESULT HookPresent(IDXGISwapChain* swap, UINT sync, UINT flags) {
@@ -131,30 +131,29 @@ HRESULT HookPresent(IDXGISwapChain* swap, UINT sync, UINT flags) {
 }
 ```
 
-Il rendering è protetto da `__try/__except`: un crash nel disegno non deve far cadere il
-gioco. L'access violation viene loggata (fino a 3 volte) e si prosegue chiamando l'originale.
+Rendering is protected by `__try/__except`: a crash in drawing must not bring the game down.
+The access violation is logged (up to 3 times) and the original is called.
 
-Perché non `MinHook`? Un hook inline richiede un trampolino e la copia delle istruzioni; la
-vtable è già un array di puntatori, quindi la patch è di poche righe e ha meno parti mobili.
-Lo svantaggio è che funziona solo per le chiamate virtuali (che è esattamente come i giochi
-chiamano `Present`), mentre un hook inline intercetterebbe anche le chiamate dirette.
+Why not `MinHook`? An inline hook needs a trampoline and instruction copying; the vtable is
+already an array of pointers, so the patch is a few lines with fewer moving parts. The
+downside is that it works only for virtual calls (which is exactly how games call `Present`),
+while an inline hook would also intercept direct calls.
 
-### `Present1` e `ResizeBuffers`
+### `Present1` and `ResizeBuffers`
 
-`Present1` è patchato perché molti motori (UE4 in primis) lo usano con descrittori di
-presentazione. `ResizeBuffers` **non** è agganciato: il renderer non tiene riferimenti al
-backbuffer tra un frame e l'altro (crea e rilascia la RTV ogni volta), quindi il gioco può
-ridimensionare la swapchain senza ricevere `DXGI_ERROR_INVALID_CALL` per riferimenti
-pendenti.
+`Present1` is patched because many engines (UE4 first of all) use it with presentation
+descriptors. `ResizeBuffers` is **not** hooked: the renderer keeps no references to the
+backbuffer between frames (it creates and releases the RTV every time), so the game can resize
+the swapchain without getting `DXGI_ERROR_INVALID_CALL` for pending references.
 
-## 5. Renderer D3D11
+## 5. D3D11 renderer
 
-Il renderer non crea un device proprio: usa **il device del gioco**, così può scrivere nel
-suo backbuffer senza condivisione di texture tra device.
+The renderer does not create its own device: it uses **the game device**, so it can write into
+its backbuffer without sharing textures between devices.
 
-### Ottenere device e contesto
+### Getting device and context
 
-Dal backbuffer:
+From the backbuffer:
 
 ```cpp
 ID3D11Texture2D* backbuffer;
@@ -164,269 +163,309 @@ IDXGISurface* surface;
 backbuffer->QueryInterface(IID_PPV_ARGS(&surface));
 
 ID3D11Device* device;
-surface->GetDevice(IID_PPV_ARGS(&device));   // QI a ID3D11Device
+surface->GetDevice(IID_PPV_ARGS(&device));   // QI to ID3D11Device
 device->GetImmediateContext(&context);
 ```
 
-Se `GetDevice(IID_ID3D11Device)` fallisce, il gioco usa un'altra API (tipicamente D3D12): il
-renderer si disattiva e logga il motivo. Non tenta di aprire il backbuffer D3D12 con D3D11,
-perché non è possibile: le risorse sono legate al device che le ha create.
+If `GetDevice(IID_ID3D11Device)` fails, the game uses another API (typically D3D12): the
+renderer disables itself and logs the reason. It does not try to open the D3D12 backbuffer
+with D3D11, because that is impossible: resources are bound to the device that created them.
 
 ### Pipeline
 
-- Vertex shader con `SV_VertexID`: quattro vertici di un triangolo strip, nessun vertex
-  buffer. Le coordinate sono in pixel; il constant buffer contiene centro, dimensione,
-  dimensioni viewport e padding.
-- Pixel shader: campiona la texture del mirino.
-- Sampler point (la texture è già 1:1), clamp.
-- Blend premultiplied: `SrcBlend = ONE`, `DestBlend = INV_SRC_ALPHA`, `SrcBlendAlpha = ONE`,
+- Vertex shader with `SV_VertexID`: four vertices of a triangle strip, no vertex buffer.
+  Coordinates are in pixels; the constant buffer contains centre, size, viewport size and
+  padding.
+- Pixel shader: samples the crosshair texture.
+- Point sampler (the texture is already 1:1), clamp.
+- Premultiplied blend: `SrcBlend = ONE`, `DestBlend = INV_SRC_ALPHA`, `SrcBlendAlpha = ONE`,
   `DestBlendAlpha = INV_SRC_ALPHA`.
 - Rasterizer: cull none, scissor off, depth clip on.
-- Nessun depth buffer: si imposta `OMSetRenderTargets(1, &rtv, nullptr)`.
+- No depth buffer: `OMSetRenderTargets(1, &rtv, nullptr)` is set.
 
-Gli shader sono compilati a runtime con `D3DCompile`, caricando `d3dcompiler_47.dll` da
-`System32` con il percorso assoluto. La DLL del compilatore **non viene scaricata**: gli
-`ID3DBlob` hanno la vtable dentro quella DLL e un `FreeLibrary` troppo presto provoca un
-access violation (bug trovato e corretto durante lo sviluppo, vedi i test).
+Shaders are compiled at runtime with `D3DCompile`, loading `d3dcompiler_47.dll` from
+`System32` with its absolute path. The compiler DLL is **not unloaded**: `ID3DBlob` objects
+have their vtable inside that DLL and an early `FreeLibrary` causes an access violation (bug
+found and fixed during development, see the tests).
 
-### Salvataggio dello stato
+### State saving
 
-Disegnare sul contesto immediato del gioco significa condividere il suo stato. Prima del
-disegno si salvano e dopo si ripristinano:
+Drawing on the game immediate context means sharing its state. Before drawing the state is
+saved and after drawing it is restored:
 
-- viewport (fino a 16);
-- render target e depth stencil;
+- viewport (up to 16);
+- render target and depth stencil;
 - blend state, blend factor, sample mask;
 - rasterizer state;
 - input layout, primitive topology, vertex buffer, index buffer;
 - vertex shader, pixel shader;
-- shader resource e sampler dello slot 0.
+- shader resource and sampler of slot 0.
 
-Senza questo salvataggio il gioco potrebbe disegnare il frame successivo con la pipeline
-sbagliata. Il test end-to-end verifica che l'angolo dello schermo resti del colore di clear
-originale mentre il centro diventa ciano.
+Without this saving the game could draw the next frame with the wrong pipeline. The
+end-to-end test checks that the corner of the screen keeps its original clear colour while the
+centre becomes cyan.
 
-### Cache della texture
+### Texture cache
 
-La texture del mirino (BGRA premultiplied, `DXGI_FORMAT_B8G8R8A8_UNORM`) viene ricreata solo
-quando cambia la `revision` della memoria condivisa o l'altezza del backbuffer. Ogni frame
-costerebbe una decodifica WIC e una upload: inutile. La revisione viene incrementata dall'app
-a ogni modifica di configurazione.
+The crosshair texture (BGRA premultiplied, `DXGI_FORMAT_B8G8R8A8_UNORM`) is recreated only
+when the `revision` of the shared memory or the backbuffer height changes. Doing a WIC decode
+and an upload every frame would be useless. The revision is incremented by the app on every
+configuration change.
 
-### Limiti D3D12/Vulkan
+### D3D12/Vulkan limits
 
-Per D3D12 servirebbe una pipeline D3D12 sul device del gioco, con la sua command queue e
-sincronizzazione; per Vulkan servirebbe un layer/overlay hook dedicato. Sono estensioni
-possibili, ma non banali e non necessarie per la maggior parte dei giochi competitivi
-(D3D11). L'overlay esterno copre questi casi quando il gioco è in finestra, borderless o FSO.
+D3D12 would need a D3D12 pipeline on the game device, with its command queue and
+synchronization; Vulkan would need a dedicated layer/overlay hook. These are possible
+extensions, but not trivial and not needed for most competitive games (D3D11). The external
+overlay covers these cases when the game is windowed, borderless or FSO.
 
-## 6. Comunicazione app ↔ DLL
+## 6. App ↔ DLL communication
 
-L'app crea una memoria condivisa con nome:
+The app creates a named shared memory:
 
 ```text
 Local\ReCrosshair_Shared_v1
 ```
 
-Contiene un `SharedState`:
+It contains a `SharedState`:
 
 ```cpp
 struct SharedState {
-    volatile LONG revision;   // seqlock: dispari = scrittura in corso
+    volatile LONG revision;   // seqlock: odd = write in progress
     volatile LONG visible;
-    CrosshairConfig config;   // POD, nessun puntatore
+    CrosshairConfig config;   // POD, no pointers
 };
 ```
 
-La scrittura usa un seqlock: `revision` viene incrementata prima e dopo la copia della
-config, con `MemoryBarrier()`. Il lettore (la DLL, a ogni Present) legge `revision`, copia la
-config, rilegge `revision`: se è cambiata o è dispari, riprova. Nessun lock, nessuna attesa
-nel thread di rendering del gioco.
+Writing uses a seqlock: `revision` is incremented before and after copying the config, with
+`MemoryBarrier()`. The reader (the DLL, at every Present) reads `revision`, copies the config,
+reads `revision` again: if it changed or is odd, it retries. No lock, no wait in the game
+rendering thread.
 
-La DLL apre la mappatura in sola lettura (`FILE_MAP_READ`), quindi non può corrompere lo
-stato dell'app. `visible` è `true` solo quando l'overlay è attivo **e** la modalità è
-"iniettata": in modalità esterna la DLL non disegna, per evitare due mirini sovrapposti.
+The DLL opens the mapping read-only (`FILE_MAP_READ`), so it cannot corrupt the app state.
+`visible` is `true` only when the overlay is on **and** the mode is "injected" and the DLL has
+been injected into the process: in external mode the DLL does not draw, to avoid two
+overlapping crosshairs.
 
-La configurazione contiene anche il percorso dell'immagine: la DLL la carica con WIC al
-cambio di revisione. COM viene inizializzato MTA sul thread di rendering la prima volta che
-serve (WIC non richiede un apartment particolare, ma `CoCreateInstance` sì).
+The configuration also contains the image path: the DLL loads it with WIC when the revision
+changes. COM is initialized as MTA on the rendering thread the first time it is needed (WIC
+does not require a particular apartment, but `CoCreateInstance` does).
 
-## 7. Rasterizzazione del mirino
+## 7. Crosshair rasterization
 
-Il mirino è disegnato su CPU in un `Bitmap` BGRA **premultiplied**, poi caricato come texture
-o usato per `UpdateLayeredWindow`.
+The crosshair is drawn on the CPU into a BGRA **premultiplied** `Bitmap`, then loaded as a
+texture or used for `UpdateLayeredWindow`.
 
-Modello geometrico:
+Geometry model:
 
-- `ArmSet` per linee interne ed esterne: `enabled`, `length`, `lengthVertical`, `thickness`,
+- `ArmSet` for inner and outer lines: `enabled`, `length`, `lengthVertical`, `thickness`,
   `gap`, `opacity`.
-- Quattro bracci (alto, destro, basso, sinistro), con stile T che elimina il braccio alto.
-- Punto centrale quadrato (CS2 e VALORANT usano un punto quadrato).
-- Cerchio: anello con raggio esterno `gap + thickness`, larghezza `max(thickness - 1, 1)`.
-- Quadrato: quattro barre attorno a un buco quadrato di lato `2 × gap`.
-- Contorno: tutte le forme vengono espanse di `outlineSize` e disegnate **prima** dei
-  riempimenti, così il contorno di una barra non copre un'altra barra. Il colore del
-  contorno ha la sua alpha (VALORANT ha un'opacità separata).
-- Opacità: ogni forma moltiplica la propria alpha per `opacity`; il colore base ha la sua
-  alpha.
+- Four arms (top, right, bottom, left), with T style removing the top arm.
+- Square centre dot (CS2 and VALORANT use a square dot).
+- Circle: ring with outer radius `gap + thickness`, width `max(thickness - 1, 1)`.
+- Square: four bars around a square hole with side `2 × gap`.
+- Quad (CS2 Static Quad): four arcs of a ring with inner radius `gap`, thickness `thickness`,
+  each `splitRatio × 90°` wide and centred on a diagonal (`splitRatio` 0-1).
+- Dot: square of side `dotSize`, drawn with `dotOpacity` (CS2 uses the line thickness).
+- Outline: every shape is expanded by `outlineSize` and drawn **before** the fills. With
+  `outlineHalf` it expands only above and to the left (rings/arcs grow by half on each side,
+  shifted by -0.5); with `outlineFixed` the outline size is in target pixels and does not
+  scale (CS2 uses 1 px on screen). The outline colour has its own alpha (VALORANT has a
+  separate opacity).
+- Opacity: every shape multiplies its own alpha by `opacity`; the base colour has its own
+  alpha. Shapes with the same effective colour are merged into one layer (union), so
+  overlapping bars/dot or overlapping outline pieces do not darken translucent colours.
 
-Antialiasing: si disegna a 3× (supersampling) su un canvas trasparente e si fa il downsample
-mediando i valori premultiplied. Il risultato ha bordi morbidi senza bisogno di shader
-particolari.
+Antialiasing: each layer is rendered into a 3× supersampled coverage mask (hard edges) and
+composited once per output pixel with the averaged coverage. The result has soft edges
+without special shaders or double-blended overlaps.
 
-Scala:
+Scale:
 
 ```text
-fattore = scale × (targetHeight / referenceHeight)     // resolutionMode = scale
-fattore = scale                                        // resolutionMode = absolute
+factor = scale × (targetHeight / referenceHeight)     // resolutionMode = scale
+factor = scale                                        // resolutionMode = absolute
 ```
 
-- CS2 usa `scale` (le misure sono px a `screenHeight`).
-- VALORANT usa `absolute` (le misure sono px assoluti).
-- La modalità si può cambiare con la casella "Scala con la risoluzione".
+- CS2 uses `scale` (measurements are px at `screenHeight`).
+- VALORANT uses `absolute` (measurements are absolute px).
+- The CS2 outline uses `outlineFixed` with size 1, so it stays 1 px at any target height.
+- The mode can be changed with the "Scale with resolution" checkbox.
 
-Le immagini vengono decodificate con WIC in `GUID_WICPixelFormat32bppPBGRA` (premultiplied
-BGRA), ridimensionate con un filtro bilineare e composte con lo stesso modello. Il lato più
-lungo parte da 240 px a 1080p, moltiplicato per `scale`.
+Images are decoded with WIC into `GUID_WICPixelFormat32bppPBGRA` (premultiplied BGRA), resized
+with a bilinear filter and composited with the same model. The longest side starts at 240 px
+at 1080p, multiplied by `scale`.
 
-L'anteprima dell'app viene renderizzata a 2160 px di riferimento, cioè 2× rispetto al 1080p,
-per mostrare i dettagli; le etichette lo indicano.
+The app preview is drawn at the selected monitor height, so at 1:1 it matches the overlay;
+the 2× and 4× buttons only enlarge it on screen to show the details.
 
-## 8. Decodifica dei codici
+## 8. Code decoding
 
 ### VALORANT
 
-Il parser divide la stringa per `;`, trova la sezione `P` (primaria) e legge le coppie
-chiave/valore fino a `A` o `S`. I default del gioco vengono applicati alle chiavi mancanti.
-La palette è:
+The parser splits the string by `;`, finds the `P` section (primary) and reads the key/value
+pairs up to `A`, `S` or `NAME`. If `P` is absent (`0`, `0;NAME;...` or advanced flags before
+`P`) the game defaults are used, skipping the leading `s`/`p` option pairs. The game defaults
+are applied to missing keys:
 
-| `c` | Colore | Hex |
+- outline on, thickness 1, opacity 0.5; dot off, thickness 2, opacity 1;
+- inner lines on, thickness 2, length 6, gap 3, opacity 0.8;
+- outer lines on, thickness 2, length 2, gap 10, opacity 0.35;
+- vertical length equals horizontal unless `0g`/`1g` is 1, then `0v`/`1v` is used.
+- firing/movement error keys (`0f`, `0e`, `0m`, `0s`, `1f`, ...) do not change the rest
+  drawing and are ignored by the static overlay.
+
+The palette is:
+
+| `c` | Colour | Hex |
 | --- | --- | --- |
-| 0 | bianco | `#FFFFFF` |
-| 1 | verde | `#00FF00` |
-| 2 | giallo-verde | `#7FFF00` |
-| 3 | verde-giallo | `#DFFF00` |
-| 4 | giallo | `#FFFF00` |
-| 5 | ciano | `#00FFFF` |
-| 6 | rosa | `#FF00FF` |
-| 7 | rosso | `#FF0000` |
+| 0 | white | `#FFFFFF` |
+| 1 | green | `#00FF00` |
+| 2 | yellow-green | `#7FFF00` |
+| 3 | green-yellow | `#DFFF00` |
+| 4 | yellow | `#FFFF00` |
+| 5 | cyan | `#00FFFF` |
+| 6 | pink | `#FF00FF` |
+| 7 | red | `#FF0000` |
 | 8 | custom | `u;RRGGBBAA` |
 
-`h/t/o` sono contorni (on/off, spessore, opacità), `d/z/a` il punto, `0x`/`1x` le linee
-interne/esterne. Le unità sono pixel assoluti: la conversione in ReCrosshair è diretta, con
-`referenceHeight = 1080` e modalità assoluta.
+`h/t/o` are outlines (on/off, thickness, opacity), `d/z/a` the dot, `0x`/`1x` the inner/outer
+lines. Units are absolute pixels: the conversion in ReCrosshair is direct, with
+`referenceHeight = 1080` and absolute mode.
 
-### CS2 2026 e legacy
+### CS2 2026 and legacy
 
-Il container è un numero in base 57 con alfabeto di 57 caratteri. I caratteri sono scritti
-dalla cifra meno significativa alla più significativa; per decodificare si accumula il numero
-partendo dall'ultimo carattere e si converte in byte big-endian. Il byte 0 è il checksum, il
-byte 1 la versione.
+The container is a base-57 number with a 57-character alphabet. Characters are written from
+the least significant digit to the most significant; to decode, the number is accumulated
+starting from the last character and converted to big-endian bytes. Byte 0 is the checksum,
+byte 1 the version.
 
-**Nuovo formato `cs2-v1` (32 byte, prefisso `CS`)**:
+**New `cs2-v1` format (32 bytes, prefix `CS`)**:
 
-| Byte | Contenuto |
+| Byte | Content |
 | --- | --- |
 | 0 | checksum (`sum(byte 1..31) % 256`) |
-| 1 | versione = 1 |
+| 1 | version = 1 |
 | 2–3 | `screen_height` (uint16 LE) |
-| 4 | stile (5 bit), recoil, dot, T |
-| 5–8 | colore RGBA |
-| 9–12 | colore contorno RGBA |
-| 13 | spessore (6 bit) + outline mode (2 bit) |
+| 4 | style (5 bits), recoil, dot, T |
+| 5–8 | RGBA colour |
+| 9–12 | outline RGBA colour |
+| 13 | thickness (6 bits) + outline mode (2 bits) |
 | 14–15 | gap int16 LE |
-| 16 | lunghezza |
+| 16 | length |
 | 17 | dynamic spread limit |
-| 18–21 | bitfield: split distance, alpha split, ratio, flag mirino |
+| 18–21 | bitfield: split distance, alpha split, ratio, crosshair flags |
 | 22 | `scope_dot_scale` |
 
-L'importer attuale usa altezza schermo, stile/flag, colori, spessore, gap e lunghezza; gli
-altri campi della specifica non influenzano ancora il disegno.
+The importer uses screen height, style/flags, colours, thickness, gap, length, outline mode
+(0 none, 1 full, 2 half) and `splitRatio` from bytes 18-21 (bits 21-27). Recoil, spread,
+dynamic split alphas and scope-dot fields do not affect the static rest drawing. CS2 clamps
+style to 0-9, thickness to 32, gap to -3840..3840 and screen height to at least 240, like the
+game does when reading a code.
 
-**Legacy `legacy-v4` (18 byte)**: stile/flag nel byte 2, RGBA nei byte 3–6, gap byte 7,
-lunghezza byte 8, spread byte 9, bitfield 10–13 (split, alpha, ratio, spessore,
-outline mode), `screen_height` nei byte 14–15. La v3 è identica tranne il contorno
-(on/off) e l'assenza del "half outline" e dello stile Static Square. La v1 (CS:GO) usa
-invece unità a decimi e uno schermo di riferimento alto 480 px per `size`, `thickness` e
-`gap`; ReCrosshair le converte a 1080p con il fattore `1080/480`.
+**Legacy `legacy-v4` (18 bytes)**: style/flags in byte 2, RGBA in bytes 3–6, gap byte 7, length
+byte 8, spread byte 9, bitfield 10–13 (split, alpha, ratio, thickness, outline mode),
+`screen_height` in bytes 14–15. v3 is identical except the outline (on/off) and the absence of
+the "half outline" and of the Static Square style. v1 (CS:GO) instead uses tenths as units
+and a 480 px high reference screen for `size`, `thickness` and `gap`; ReCrosshair converts
+them to 1080p with the factor `1080/480`.
 
-Gli stili 0–9 vengono mappati così: cross per 0/2/4/5/7, cerchio per 1/3/9, punto per 6,
-quadrato per 8. Gli archi dello stile 9 sono approssimati con un anello.
+Styles 0-9 are mapped like this (all evaluated at rest, as in the game's settings preview):
 
-Tutte le misure vengono normalizzate a 1080p:
+| Style | Shape and rest geometry |
+| --- | --- |
+| 0 Dynamic Cross | cross, gap 0 (or `thickness` when the dot is on) |
+| 1 Dynamic Circle | ring, radius 0 (or `thickness` when the dot is on) |
+| 2 Dynamic Cross (legacy) | cross, gap clamped to >= 0 |
+| 3 Static Circle | ring, radius `max(1, gap)` |
+| 4 Static Cross | cross, gap clamped to >= 0 |
+| 5 Static Cross (shot feedback) | cross, gap clamped to >= 0 |
+| 6 Dot Only | square dot of side `thickness` |
+| 7 Dynamic Quad | cross at rest, gap clamped to >= 0 |
+| 8 Static Square | square, hole `max(0, gap)` |
+| 9 Static Quad | four arcs, inner radius `max(1, gap)`, span `splitRatio × 90°` |
+
+All cross styles honour the T flag. The centre dot (flag or style 6) is a square of side
+`thickness`. CS2 outline mode 1 is a full 1 px outline and mode 2 is the half outline
+(top/left only); the outline colour is the RGBA from bytes 9-12 for `cs2-v1` and opaque black
+for legacy codes. Legacy v3/v4 share the same style mapping, gap/length/thickness
+normalization and split ratio; legacy v1 (CS:GO) has styles 0-5 which are all crosses (with
+the old negative gap allowed to overlap).
+
+All measurements are normalized to 1080p:
 
 ```text
-valore_1080 = valore_px × 1080 / screenHeight
+value_1080 = value_px × 1080 / screenHeight
 ```
 
-Poi il renderer moltiplica per `targetHeight / 1080`, riproducendo la scalatura di CS2.
-Per la v1: `valore_1080 = decimi/10 × 1080/480`.
+Then the renderer multiplies by `targetHeight / 1080`, reproducing CS2 scaling.
+For v1: `value_1080 = tenths/10 × 1080/480`.
 
-## 9. Perché l'iniezione è "sicura" ma non invisibile
+## 9. Why injection is "safe" but not invisible
 
-La DLL:
+The DLL:
 
-- non legge né scrive la memoria del gioco;
-- non modifica file, non cattura input, non automatizza nulla;
-- intercetta solo `Present`/`Present1` e disegna un quad con una texture;
-- salva e ripristina lo stato D3D11 che tocca.
+- does not read or write game memory;
+- does not modify files, capture input or automate anything;
+- intercepts only `Present`/`Present1` and draws a quad with a texture;
+- saves and restores the D3D11 state it touches.
 
-Ciò nonostante è una DLL estranea nel processo: un anti-cheat può vederla, bloccarla o
-considerarla una manomissione. Vanguard, VAC, EAC e BattlEye hanno politiche diverse. Per
-questo la modalità predefinita è quella esterna e la modalità iniettata è esplicita,
-separata e documentata. Non usare ReCrosshair per ottenere vantaggi competitivi: un mirino
-personalizzato è cosmetico, ma le regole di gioco/torneo possono comunque vietarlo.
+Even so, it is a foreign DLL inside the process: anti-cheat software can see it, block it or
+consider it tampering. Vanguard, VAC, EAC and BattlEye have different policies. This is why the
+default mode is the external one and the injected mode is explicit, separate and documented.
+Do not use ReCrosshair to get a competitive advantage: a custom crosshair is cosmetic, but
+game/tournament rules may still forbid it.
 
-ReCrosshair non tenta di nascondere la DLL o l'overlay. Prima di iniettare controlla i
-processi anti-cheat noti (Vanguard, EAC, BattlEye, FACEIT, ESEA, PunkBuster, GameGuard,
-XignCode, ...) e i nomi dei giochi protetti più comuni; se li trova, rifiuta l'iniezione e
-lascia disponibile l'overlay esterno. La lista è best-effort e non garantisce l'assenza di
-falsi positivi.
+ReCrosshair does not try to hide the DLL or the overlay. Before injecting it checks known
+anti-cheat processes (Vanguard, EAC, BattlEye, FACEIT, ESEA, PunkBuster, GameGuard, XignCode,
+...) and the names of the most common protected games; if it finds them, it refuses injection
+and leaves the external overlay available. The list is best-effort and does not guarantee the
+absence of false positives.
 
-## 10. Debug e test
+## 10. Debug and tests
 
-- Log della DLL: `%TEMP%\ReCrosshairHook.log` (caricamento, hook, errori, eccezioni).
-- Test unitari: `build\Release\recrosshair_tests.exe` o `ctest`.
-- Test end-to-end: `recrosshair_hook_test.exe` crea una swapchain D3D11, carica la DLL e verifica
-  il pixel centrale. È il test che ha trovato il bug del `FreeLibrary` del compilatore.
-- Test anti-cheat: `recrosshair_safety_test.exe` verifica il riconoscimento dei giochi
-  protetti (CS2, VALORANT, Fortnite, Apex, League of Legends) e dei nomi simili.
-- Test esterno: avvio dell'app, chiusura nella tray, menu con toggle Attiva/Disattiva,
-  cattura schermo e conteggio dei pixel ciano.
+- DLL log: `%TEMP%\ReCrosshairHook.log` (loading, hook, errors, exceptions).
+- Unit tests: `build\Release\recrosshair_tests.exe` or `ctest`.
+- End-to-end test: `recrosshair_hook_test.exe` creates a D3D11 swapchain, loads the DLL and
+  checks the centre pixel. It is the test that found the compiler `FreeLibrary` bug.
+- Anti-cheat test: `recrosshair_safety_test.exe` checks the recognition of protected games
+  (CS2, VALORANT, Fortnite, Apex, League of Legends) and of similar names.
+- External test: app start, close to tray, menu with on/off toggle, screen capture and cyan
+  pixel count.
 
-### Exe standalone e release
+### Standalone exe and release
 
-`cmake/embed_hook.cmake` genera una risorsa `RCDATA` con `ReCrosshairHook.dll`, quindi
-`ReCrosshair.exe` è autosufficiente. All'avvio, se la DLL non è accanto all'exe, viene
-extratta in `%LOCALAPPDATA%\ReCrosshair\ReCrosshairHook_<hash>.dll` e usata per l'iniezione.
-Il nome include un hash FNV-1a del contenuto, così una nuova build non sovrascrive una DLL
-ancora caricata da un gioco.
+`cmake/embed_hook.cmake` generates an `RCDATA` resource with `ReCrosshairHook.dll`, so
+`ReCrosshair.exe` is self-contained. At startup, if the DLL is not next to the exe, it is
+extracted to `%LOCALAPPDATA%\ReCrosshair\ReCrosshairHook_<hash>.dll` and used for injection.
+The name includes an FNV-1a hash of the content, so a new build does not overwrite a DLL that
+a game still has loaded.
 
-Il workflow `.github/workflows/release.yml` compila su tag `v*` e pubblica solo l'exe nella
-release. In CI girano i test unitari e anti-cheat; il test D3D11 dell'hook richiede una GPU
-e va eseguito in locale.
+The `.github/workflows/release.yml` workflow builds on tag `v*` and publishes only the exe in
+the release. CI runs the unit and anti-cheat tests; the D3D11 hook test needs a GPU and must
+be run locally.
 
-Se l'overlay iniettato non compare:
+If the injected overlay does not appear:
 
-1. controlla che il gioco sia D3D11 (non D3D12/Vulkan);
-2. controlla che il processo sia x64;
-3. avvia ReCrosshair come amministratore se il gioco è elevato;
-4. guarda `%TEMP%\ReCrosshairHook.log`;
-5. se l'anti-cheat blocca `CreateRemoteThread`, usa l'overlay esterno.
+1. check that the game is D3D11 (not D3D12/Vulkan);
+2. check that the process is x64;
+3. run ReCrosshair as administrator if the game is elevated;
+4. look at `%TEMP%\ReCrosshairHook.log`;
+5. if the anti-cheat blocks `CreateRemoteThread`, use the external overlay.
 
-## 11. Possibili estensioni
+## 11. Possible extensions
 
-- Hook inline con MinHook per intercettare anche `Present` chiamato per via diretta.
-- Supporto D3D12 (command queue del gioco) e Vulkan (layer).
-- Editor drag-and-drop del mirino con più profili e scorciatoie configurabili.
-- Supporto processi a 32 bit compilando una DLL x86 e un launcher x86.
-- Firma del codice e un installer per evitare falsi positivi degli antivirus.
-- Anteprima WYSIWYG sullo sfondo del gioco invece del pannello scuro.
+- Inline hook with MinHook to intercept direct `Present` calls too.
+- D3D12 support (game command queue) and Vulkan (layer).
+- Drag-and-drop crosshair editor with more profiles and configurable shortcuts.
+- 32-bit process support by building an x86 DLL and an x86 launcher.
+- Code signing and an installer to avoid antivirus false positives.
+- WYSIWYG preview over the game background instead of the dark panel.
 
-## Riferimenti
+## References
 
-- Layout dei codici CS2: specifica pubblica `csgo-sharecode` (akiver) e `cs2-crosshair`
-  (setposgg), inclusa la transizione al formato `cs2-v1` del 30/09/2026.
-- Documentazione Microsoft: `UpdateLayeredWindow`, `IDXGISwapChain::Present`,
+- CS2 code layout: public `csgo-sharecode` (akiver) and `cs2-crosshair` (setposgg)
+  specification, including the transition to the `cs2-v1` format of 30/09/2026.
+- Microsoft documentation: `UpdateLayeredWindow`, `IDXGISwapChain::Present`,
   `ID3D11DeviceContext`, `IWICImagingFactory`.
-- VALORANT: formato dei codici e palette ricostruiti dalla community.
+- VALORANT: code format and palette reconstructed by the community.

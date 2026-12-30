@@ -114,14 +114,14 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
     INTERNET_PORT port = 0;
     bool secure = true;
     if (!CrackUrl(url, &host, &path, &port, &secure) || host.empty()) {
-        *error = L"URL non valido.";
+        *error = L"Invalid URL.";
         return false;
     }
 
     Handle session(WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.value) {
-        *error = L"WinHTTP non disponibile (" + Win32ErrorText(GetLastError()) + L").";
+        *error = L"WinHTTP is not available (" + Win32ErrorText(GetLastError()) + L").";
         return false;
     }
     WinHttpSetTimeouts(session.value, kTimeoutMs, kTimeoutMs, kTimeoutMs * 2, kTimeoutMs * 4);
@@ -130,7 +130,7 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
 
     Handle connect(WinHttpConnect(session.value, host.c_str(), port, 0));
     if (!connect.value) {
-        *error = L"Connessione non riuscita: " + Win32ErrorText(GetLastError());
+        *error = L"Connection failed: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -138,7 +138,7 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                       secure ? WINHTTP_FLAG_SECURE : 0));
     if (!request.value) {
-        *error = L"Richiesta non riuscita: " + Win32ErrorText(GetLastError());
+        *error = L"Request failed: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -147,11 +147,11 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
     headers += L"\r\nCache-Control: no-cache\r\n";
     if (!WinHttpSendRequest(request.value, headers.c_str(), DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0,
                             0)) {
-        *error = L"Invio non riuscito: " + Win32ErrorText(GetLastError());
+        *error = L"Send failed: " + Win32ErrorText(GetLastError());
         return false;
     }
     if (!WinHttpReceiveResponse(request.value, nullptr)) {
-        *error = L"Nessuna risposta dal server: " + Win32ErrorText(GetLastError());
+        *error = L"No response from the server: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -160,16 +160,16 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
     if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                              WINHTTP_NO_HEADER_INDEX)) {
-        *error = L"Risposta non valida: " + Win32ErrorText(GetLastError());
+        *error = L"Invalid response: " + Win32ErrorText(GetLastError());
         return false;
     }
     if (status != 200) {
         if (status == 404) {
-            *error = L"Release non trovata su GitHub.";
+            *error = L"Release not found on GitHub.";
         } else if (status == 403) {
-            *error = L"GitHub ha rifiutato la richiesta (troppe chiamate o repo privato).";
+            *error = L"GitHub rejected the request (too many calls or private repository).";
         } else {
-            *error = L"Il server ha risposto " + std::to_wstring(status) + L".";
+            *error = L"The server returned " + std::to_wstring(status) + L".";
         }
         return false;
     }
@@ -179,7 +179,7 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
     for (;;) {
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(request.value, &available)) {
-            *error = L"Lettura non riuscita: " + Win32ErrorText(GetLastError());
+            *error = L"Read failed: " + Win32ErrorText(GetLastError());
             return false;
         }
         if (available == 0) {
@@ -190,7 +190,7 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
             const DWORD chunk = available < capacity ? available : capacity;
             DWORD read = 0;
             if (!WinHttpReadData(request.value, buffer.data(), chunk, &read)) {
-                *error = L"Lettura non riuscita: " + Win32ErrorText(GetLastError());
+                *error = L"Read failed: " + Win32ErrorText(GetLastError());
                 return false;
             }
             if (read == 0) {
@@ -199,13 +199,13 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
             }
             total += read;
             if (total > kMaxResponseBytes) {
-                *error = L"Risposta troppo grande.";
+                *error = L"Response too large.";
                 return false;
             }
             if (file) {
                 DWORD written = 0;
                 if (!WriteFile(file, buffer.data(), read, &written, nullptr) || written != read) {
-                    *error = L"Scrittura non riuscita: " + Win32ErrorText(GetLastError());
+                    *error = L"Write failed: " + Win32ErrorText(GetLastError());
                     return false;
                 }
             } else if (body) {
@@ -215,7 +215,7 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
         }
     }
     if (total == 0) {
-        *error = L"Risposta vuota.";
+        *error = L"Empty response.";
         return false;
     }
     return true;
@@ -318,28 +318,28 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
     INTERNET_PORT port = 0;
     bool secure = true;
     if (!CrackUrl(url, &host, &path, &port, &secure)) {
-        *error = L"URL non valido.";
+        *error = L"Invalid URL.";
         return false;
     }
 
     Handle session(WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.value) {
-        *error = L"WinHTTP non disponibile.";
+        *error = L"WinHTTP is not available.";
         return false;
     }
     WinHttpSetTimeouts(session.value, kTimeoutMs, kTimeoutMs, kTimeoutMs * 2, kTimeoutMs * 4);
 
     Handle connect(WinHttpConnect(session.value, host.c_str(), port, 0));
     if (!connect.value) {
-        *error = L"Connessione non riuscita: " + Win32ErrorText(GetLastError());
+        *error = L"Connection failed: " + Win32ErrorText(GetLastError());
         return false;
     }
     Handle request(WinHttpOpenRequest(connect.value, L"GET", path.c_str(), nullptr,
                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                       secure ? WINHTTP_FLAG_SECURE : 0));
     if (!request.value) {
-        *error = L"Richiesta non riuscita: " + Win32ErrorText(GetLastError());
+        *error = L"Request failed: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -347,11 +347,11 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
     WinHttpSetOption(request.value, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable));
     if (!WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA,
                             0, 0, 0)) {
-        *error = L"Invio non riuscito: " + Win32ErrorText(GetLastError());
+        *error = L"Send failed: " + Win32ErrorText(GetLastError());
         return false;
     }
     if (!WinHttpReceiveResponse(request.value, nullptr)) {
-        *error = L"Nessuna risposta dal server: " + Win32ErrorText(GetLastError());
+        *error = L"No response from the server: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -360,11 +360,11 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
     if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                              WINHTTP_NO_HEADER_INDEX)) {
-        *error = L"Risposta non valida: " + Win32ErrorText(GetLastError());
+        *error = L"Invalid response: " + Win32ErrorText(GetLastError());
         return false;
     }
     if (status < 300 || status >= 400) {
-        *error = L"Nessuna release pubblicata (HTTP " + std::to_wstring(status) + L").";
+        *error = L"No release published (HTTP " + std::to_wstring(status) + L").";
         return false;
     }
 
@@ -373,7 +373,7 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
     if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_LOCATION,
                              WINHTTP_HEADER_NAME_BY_INDEX, location, &size,
                              WINHTTP_NO_HEADER_INDEX)) {
-        *error = L"Redirect senza indirizzo: " + Win32ErrorText(GetLastError());
+        *error = L"Redirect without address: " + Win32ErrorText(GetLastError());
         return false;
     }
 
@@ -381,7 +381,7 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
     const std::wstring marker = L"/releases/tag/";
     const size_t markerPos = tag.find(marker);
     if (markerPos == std::wstring::npos) {
-        *error = L"Risposta di GitHub non valida.";
+        *error = L"Invalid GitHub response.";
         return false;
     }
     tag = tag.substr(markerPos + marker.size());
@@ -393,7 +393,7 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
         tag.erase(0, 1);
     }
     if (tag.empty()) {
-        *error = L"Tag della release vuoto.";
+        *error = L"Empty release tag.";
         return false;
     }
     *version = tag;
@@ -409,7 +409,7 @@ bool FetchLatestRelease(ReleaseInfo* info, std::wstring* error) {
         std::string name;
         std::string notes;
         if (!JsonFindString(body, "tag_name", &tag)) {
-            *error = L"Risposta di GitHub non valida.";
+            *error = L"Invalid GitHub response.";
             return false;
         }
         JsonFindString(body, "name", &name);
@@ -527,7 +527,7 @@ bool DownloadAsset(const std::wstring& url, const std::wstring& targetPath, std:
     HANDLE file = CreateFileW(targetPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        *error = L"Impossibile creare il file di aggiornamento (errore " +
+        *error = L"Unable to create the update file (error " +
                  std::to_wstring(GetLastError()) + L").";
         return false;
     }
@@ -541,7 +541,7 @@ bool DownloadAsset(const std::wstring& url, const std::wstring& targetPath, std:
     HANDLE check = CreateFileW(targetPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                OPEN_EXISTING, 0, nullptr);
     if (check == INVALID_HANDLE_VALUE) {
-        *error = L"Il file scaricato non è leggibile.";
+        *error = L"The downloaded file cannot be read.";
         return false;
     }
     char signature[2] = {};
@@ -551,7 +551,7 @@ bool DownloadAsset(const std::wstring& url, const std::wstring& targetPath, std:
     CloseHandle(check);
     if (!valid) {
         DeleteFileW(targetPath.c_str());
-        *error = L"Il file scaricato non è un eseguibile valido.";
+        *error = L"The downloaded file is not a valid executable.";
         return false;
     }
     return true;
@@ -560,7 +560,7 @@ bool DownloadAsset(const std::wstring& url, const std::wstring& targetPath, std:
 bool ApplyUpdateAndRestart(const std::wstring& downloadedExe, std::wstring* error) {
     wchar_t modulePath[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, modulePath, MAX_PATH) == 0) {
-        *error = L"Percorso dell'app non trovato.";
+        *error = L"App path not found.";
         return false;
     }
     const std::wstring target(modulePath);
@@ -568,15 +568,16 @@ bool ApplyUpdateAndRestart(const std::wstring& downloadedExe, std::wstring* erro
 
     DeleteFileW(backup.c_str());
     if (!MoveFileExW(target.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        *error = L"Impossibile rinominare ReCrosshair.exe (errore " +
-                 std::to_wstring(GetLastError()) + L"). Se l'app è in Program Files, avviala come "
-                 L"amministratore o scarica la nuova versione dalla pagina Releases.";
+        *error = L"Unable to rename ReCrosshair.exe (error " +
+                 std::to_wstring(GetLastError()) +
+                 L"). If the app is in Program Files, run it as administrator or download the "
+                 L"new version from the Releases page.";
         return false;
     }
     if (!CopyFileW(downloadedExe.c_str(), target.c_str(), FALSE)) {
         const DWORD code = GetLastError();
         MoveFileExW(backup.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
-        *error = L"Impossibile copiare la nuova versione (errore " + std::to_wstring(code) + L").";
+        *error = L"Unable to copy the new version (error " + std::to_wstring(code) + L").";
         return false;
     }
 
@@ -586,9 +587,9 @@ bool ApplyUpdateAndRestart(const std::wstring& downloadedExe, std::wstring* erro
     std::wstring command = L"\"" + target + L"\"";
     if (!CreateProcessW(target.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
                         nullptr, &startup, &process)) {
-        *error = L"Nuova versione installata, ma non parte (errore " +
+        *error = L"New version installed, but it did not start (error " +
                  std::to_wstring(GetLastError()) +
-                 L"). Avvia ReCrosshair.exe a mano: la versione precedente è in "
+                 L"). Start ReCrosshair.exe manually: the previous version is in "
                  L"ReCrosshair.exe.old.";
         return false;
     }

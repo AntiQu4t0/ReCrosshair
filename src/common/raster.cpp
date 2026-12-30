@@ -12,6 +12,7 @@ namespace {
 constexpr int kSupersample = 3;
 constexpr int kMaxCanvas = 4096;
 constexpr float kImageBaseSize = 240.0f;  // lato massimo a 1080p con scala 1
+constexpr float kPi = 3.14159265358979323846f;
 
 struct Color {
     float r = 0.0f;
@@ -31,9 +32,18 @@ struct RingShape {
     Color color;
 };
 
+struct ArcShape {
+    float cx, cy;
+    float outer, inner;
+    float centerAngle;  // radianti
+    float halfAngle;    // ampiezza semi-arco in radianti
+    Color color;
+};
+
 struct ShapeSet {
     std::vector<RectShape> rects;
     std::vector<RingShape> rings;
+    std::vector<ArcShape> arcs;
 };
 
 Color FromArgb(uint32_t argb) {
@@ -47,6 +57,14 @@ Color FromArgb(uint32_t argb) {
 
 void MultiplyAlpha(Color* c, float factor) {
     c->a = std::clamp(c->a * factor, 0.0f, 1.0f);
+}
+
+uint32_t Quantize(float v) {
+    return uint32_t(std::clamp(int(std::lround(v * 255.0f)), 0, 255));
+}
+
+uint32_t ColorKey(const Color& c) {
+    return (Quantize(c.a) << 24) | (Quantize(c.r) << 16) | (Quantize(c.g) << 8) | Quantize(c.b);
 }
 
 void AddRect(ShapeSet& set, float x0, float y0, float x1, float y1, const Color& color) {
@@ -73,14 +91,29 @@ void AddRing(ShapeSet& set, float cx, float cy, float outer, float inner, const 
     }
 }
 
+void AddArc(ShapeSet& set, float cx, float cy, float outer, float inner,
+            float centerAngle, float halfAngle, const Color& color) {
+    ArcShape a;
+    a.cx = cx;
+    a.cy = cy;
+    a.outer = std::max(outer, 0.0f);
+    a.inner = std::clamp(inner, 0.0f, a.outer);
+    a.centerAngle = centerAngle;
+    a.halfAngle = halfAngle;
+    a.color = color;
+    if (a.outer > 0.01f && a.halfAngle > 0.0001f && a.color.a > 0.001f) {
+        set.arcs.push_back(a);
+    }
+}
+
 void AddArmSet(ShapeSet& set, const ArmSet& arms, const Color& base, bool tStyle) {
-    if (!arms.enabled || arms.opacity <= 0.001f) {
+    if (!arms.enabled || arms.opacity <= 0.001f || arms.thickness <= 0.01f) {
         return;
     }
     Color color = base;
     MultiplyAlpha(&color, arms.opacity);
 
-    const float thickness = std::max(arms.thickness, 0.5f);
+    const float thickness = arms.thickness;
     const float half = thickness * 0.5f;
     const float gap = arms.gap;
     const float horizontal = arms.length;
@@ -107,23 +140,40 @@ ShapeSet BuildShapes(const CrosshairConfig& config) {
         AddArmSet(shapes, config.outer, base, false);
     } else if (config.shape == kShapeCircle) {
         const ArmSet& arms = config.inner;
-        const float gap = std::max(arms.gap, 1.0f);
-        const float width = std::max(arms.thickness - 1.0f, 1.0f);
-        const float outer = gap + std::max(arms.thickness, 1.0f);
-        Color color = base;
-        MultiplyAlpha(&color, arms.opacity);
-        AddRing(shapes, 0.0f, 0.0f, outer, std::max(outer - width, 0.0f), color);
+        if (arms.enabled && arms.opacity > 0.001f && arms.thickness > 0.01f) {
+            Color color = base;
+            MultiplyAlpha(&color, arms.opacity);
+            const float radius = std::max(arms.gap, 0.0f);
+            const float width = std::max(arms.thickness - 1.0f, 1.0f);
+            const float outer = radius + arms.thickness;
+            AddRing(shapes, 0.0f, 0.0f, outer, std::max(outer - width, 0.0f), color);
+        }
     } else if (config.shape == kShapeSquare) {
         const ArmSet& arms = config.inner;
-        const float hole = std::max(arms.gap, 0.0f);
-        const float thickness = std::max(arms.thickness, 1.0f);
-        const float outer = hole + thickness;
-        Color color = base;
-        MultiplyAlpha(&color, arms.opacity);
-        AddRect(shapes, -outer, -outer, outer, -hole, color);
-        AddRect(shapes, -outer, hole, outer, outer, color);
-        AddRect(shapes, -outer, -hole, -hole, hole, color);
-        AddRect(shapes, hole, -hole, outer, hole, color);
+        if (arms.enabled && arms.opacity > 0.001f && arms.thickness > 0.01f) {
+            const float hole = std::max(arms.gap, 0.0f);
+            const float outer = hole + arms.thickness;
+            Color color = base;
+            MultiplyAlpha(&color, arms.opacity);
+            AddRect(shapes, -outer, -outer, outer, -hole, color);
+            AddRect(shapes, -outer, hole, outer, outer, color);
+            AddRect(shapes, -outer, -hole, -hole, hole, color);
+            AddRect(shapes, hole, -hole, outer, hole, color);
+        }
+    } else if (config.shape == kShapeQuad) {
+        const ArmSet& arms = config.inner;
+        const float ratio = std::clamp(config.splitRatio, 0.0f, 1.0f);
+        if (arms.enabled && arms.opacity > 0.001f && arms.thickness > 0.01f && ratio > 0.0001f) {
+            Color color = base;
+            MultiplyAlpha(&color, arms.opacity);
+            const float inner = std::max(arms.gap, 0.0f);
+            const float outer = inner + arms.thickness;
+            const float halfAngle = ratio * (kPi * 0.25f);
+            for (int k = 0; k < 4; ++k) {
+                const float centerAngle = kPi * 0.25f + float(k) * (kPi * 0.5f);
+                AddArc(shapes, 0.0f, 0.0f, outer, inner, centerAngle, halfAngle, color);
+            }
+        }
     }
 
     const bool dot = config.dotEnabled != 0 || config.shape == kShapeDot;
@@ -136,21 +186,49 @@ ShapeSet BuildShapes(const CrosshairConfig& config) {
     return shapes;
 }
 
-ShapeSet BuildOutlineShapes(const ShapeSet& fill, float outlineSize, const Color& color) {
+ShapeSet BuildOutlineShapes(const ShapeSet& fill, float outlineSize, const Color& color, bool half) {
     ShapeSet outline;
-    if (outlineSize <= 0.01f) {
+    if (outlineSize <= 0.01f || color.a <= 0.001f) {
         return outline;
     }
+    const float shift = half ? outlineSize * 0.5f : 0.0f;
     for (const RectShape& r : fill.rects) {
-        AddRect(outline, r.x0 - outlineSize, r.y0 - outlineSize, r.x1 + outlineSize, r.y1 + outlineSize, color);
+        if (half) {
+            AddRect(outline, r.x0 - outlineSize, r.y0 - outlineSize, r.x1, r.y1, color);
+        } else {
+            AddRect(outline, r.x0 - outlineSize, r.y0 - outlineSize, r.x1 + outlineSize, r.y1 + outlineSize, color);
+        }
     }
     for (const RingShape& r : fill.rings) {
-        AddRing(outline, r.cx, r.cy, r.outer + outlineSize, std::max(r.inner - outlineSize, 0.0f), color);
+        if (half) {
+            const float outer = r.outer + shift;
+            const float inner = std::max(r.inner - shift, 0.0f);
+            AddRing(outline, r.cx - shift, r.cy - shift, outer, inner, color);
+        } else {
+            AddRing(outline, r.cx, r.cy, r.outer + outlineSize, std::max(r.inner - outlineSize, 0.0f), color);
+        }
+    }
+    for (const ArcShape& a : fill.arcs) {
+        const float radius = std::max((a.outer + a.inner) * 0.5f, 0.01f);
+        if (half) {
+            const float outer = a.outer + shift;
+            const float inner = std::max(a.inner - shift, 0.0f);
+            const float halfAngle = std::min(kPi * 0.25f, a.halfAngle + shift / radius);
+            AddArc(outline, a.cx - shift, a.cy - shift, outer, inner, a.centerAngle, halfAngle, color);
+        } else {
+            const float halfAngle = std::min(kPi * 0.25f, a.halfAngle + outlineSize / radius);
+            AddArc(outline, a.cx, a.cy, a.outer + outlineSize, std::max(a.inner - outlineSize, 0.0f),
+                   a.centerAngle, halfAngle, color);
+        }
     }
     return outline;
 }
 
-void DrawRect(std::vector<uint32_t>& buffer, int width, int height, float center,
+bool HasShapes(const ShapeSet& set) {
+    return !set.rects.empty() || !set.rings.empty() || !set.arcs.empty();
+}
+
+void MarkRect(std::vector<uint8_t>& mask, int width, int height, float center,
               const RectShape& shape, float scale) {
     const float x0 = center + shape.x0 * scale;
     const float y0 = center + shape.y0 * scale;
@@ -170,37 +248,18 @@ void DrawRect(std::vector<uint32_t>& buffer, int width, int height, float center
         if (py < y0 || py >= y1) {
             continue;
         }
-        uint32_t* row = buffer.data() + size_t(y) * size_t(width);
+        uint8_t* row = mask.data() + size_t(y) * size_t(width);
         for (int x = ix0; x <= ix1; ++x) {
             const float px = x + 0.5f;
             if (px < x0 || px >= x1) {
                 continue;
             }
-            uint32_t& dst = row[x];
-            const uint32_t a8 = uint8_t(std::lround(shape.color.a * 255.0f));
-            if (a8 == 0) {
-                continue;
-            }
-            const float a = a8 / 255.0f;
-            const float inv = 1.0f - a;
-            const float dr = ((dst >> 16) & 0xff) / 255.0f;
-            const float dg = ((dst >> 8) & 0xff) / 255.0f;
-            const float db = (dst & 0xff) / 255.0f;
-            const float da = ((dst >> 24) & 0xff) / 255.0f;
-            const float nr = shape.color.r * a + dr * inv;
-            const float ng = shape.color.g * a + dg * inv;
-            const float nb = shape.color.b * a + db * inv;
-            const float na = a + da * inv;
-            const auto pack = [](float v) {
-                const int i = int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                return uint32_t(i);
-            };
-            dst = (pack(na) << 24) | (pack(nr) << 16) | (pack(ng) << 8) | pack(nb);
+            row[x] = 1;
         }
     }
 }
 
-void DrawRing(std::vector<uint32_t>& buffer, int width, int height, float center,
+void MarkRing(std::vector<uint8_t>& mask, int width, int height, float center,
               const RingShape& shape, float scale) {
     const float cx = center + shape.cx * scale;
     const float cy = center + shape.cy * scale;
@@ -217,36 +276,57 @@ void DrawRing(std::vector<uint32_t>& buffer, int width, int height, float center
         return;
     }
 
-    const uint32_t a8 = uint8_t(std::lround(shape.color.a * 255.0f));
-    if (a8 == 0) {
-        return;
-    }
-    const float a = a8 / 255.0f;
-    const float inv = 1.0f - a;
-
     for (int y = y0; y <= y1; ++y) {
         const float dy = (y + 0.5f) - cy;
-        uint32_t* row = buffer.data() + size_t(y) * size_t(width);
+        uint8_t* row = mask.data() + size_t(y) * size_t(width);
         for (int x = x0; x <= x1; ++x) {
             const float dx = (x + 0.5f) - cx;
             const float d2 = dx * dx + dy * dy;
             if (d2 > outer2 || d2 < inner2) {
                 continue;
             }
-            uint32_t& dst = row[x];
-            const float dr = ((dst >> 16) & 0xff) / 255.0f;
-            const float dg = ((dst >> 8) & 0xff) / 255.0f;
-            const float db = (dst & 0xff) / 255.0f;
-            const float da = ((dst >> 24) & 0xff) / 255.0f;
-            const float nr = shape.color.r * a + dr * inv;
-            const float ng = shape.color.g * a + dg * inv;
-            const float nb = shape.color.b * a + db * inv;
-            const float na = a + da * inv;
-            const auto pack = [](float v) {
-                const int i = int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                return uint32_t(i);
-            };
-            dst = (pack(na) << 24) | (pack(nr) << 16) | (pack(ng) << 8) | pack(nb);
+            row[x] = 1;
+        }
+    }
+}
+
+void MarkArc(std::vector<uint8_t>& mask, int width, int height, float center,
+             const ArcShape& shape, float scale) {
+    const float cx = center + shape.cx * scale;
+    const float cy = center + shape.cy * scale;
+    const float outer = shape.outer * scale;
+    const float inner = shape.inner * scale;
+    const float outer2 = outer * outer;
+    const float inner2 = inner * inner;
+
+    const int x0 = std::max(0, int(std::floor(cx - outer)));
+    const int x1 = std::min(width - 1, int(std::ceil(cx + outer)));
+    const int y0 = std::max(0, int(std::floor(cy - outer)));
+    const int y1 = std::min(height - 1, int(std::ceil(cy + outer)));
+    if (x0 > x1 || y0 > y1) {
+        return;
+    }
+
+    for (int y = y0; y <= y1; ++y) {
+        const float dy = (y + 0.5f) - cy;
+        uint8_t* row = mask.data() + size_t(y) * size_t(width);
+        for (int x = x0; x <= x1; ++x) {
+            const float dx = (x + 0.5f) - cx;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 > outer2 || d2 < inner2) {
+                continue;
+            }
+            float angle = std::atan2(dy, dx);
+            if (angle < 0.0f) {
+                angle += 2.0f * kPi;
+            }
+            float diff = std::fabs(angle - shape.centerAngle);
+            if (diff > kPi) {
+                diff = 2.0f * kPi - diff;
+            }
+            if (diff <= shape.halfAngle + 0.0001f) {
+                row[x] = 1;
+            }
         }
     }
 }
@@ -260,6 +340,10 @@ float ExtentOf(const ShapeSet& shapes) {
         extent = std::max(extent, std::fabs(r.cx) + r.outer);
         extent = std::max(extent, std::fabs(r.cy) + r.outer);
     }
+    for (const ArcShape& a : shapes.arcs) {
+        extent = std::max(extent, std::fabs(a.cx) + a.outer);
+        extent = std::max(extent, std::fabs(a.cy) + a.outer);
+    }
     return extent;
 }
 
@@ -272,15 +356,17 @@ Bitmap RenderProcedural(const CrosshairConfig& config, int targetHeight) {
     factor = std::clamp(factor, 0.05f, 12.0f);
 
     const ShapeSet fill = BuildShapes(config);
-    if (fill.rects.empty() && fill.rings.empty()) {
+    if (!HasShapes(fill)) {
         return {};
     }
+    const Color outlineColor = FromArgb(config.outlineColor);
+    const float outlineUnits = config.outlineFixed != 0 ? config.outlineSize / factor : config.outlineSize;
     const ShapeSet outline = (config.outline != 0 && config.outlineSize > 0.01f)
-                                 ? BuildOutlineShapes(fill, config.outlineSize, FromArgb(config.outlineColor))
+                                 ? BuildOutlineShapes(fill, outlineUnits, outlineColor, config.outlineHalf != 0)
                                  : ShapeSet{};
 
     float extent = ExtentOf(fill);
-    if (!outline.rects.empty() || !outline.rings.empty()) {
+    if (HasShapes(outline)) {
         extent = std::max(extent, ExtentOf(outline));
     }
 
@@ -293,41 +379,85 @@ Bitmap RenderProcedural(const CrosshairConfig& config, int targetHeight) {
         return {};
     }
 
-    std::vector<uint32_t> hi(size_t(canvas) * size_t(canvas), 0u);
-    const float center = canvas * 0.5f;
-    const float scale = factor * kSupersample;
-
-    for (const RectShape& r : outline.rects) {
-        DrawRect(hi, canvas, canvas, center, r, scale);
-    }
-    for (const RingShape& r : outline.rings) {
-        DrawRing(hi, canvas, canvas, center, r, scale);
+    // Ogni colore viene disegnato come un unico layer (unione delle forme): evita
+    // scurimenti dove contorni o barre semitrasparenti si sovrappongono.
+    struct Layer {
+        uint32_t key = 0;
+        Color color;
+        ShapeSet shapes;
+    };
+    std::vector<Layer> layers;
+    const auto layerFor = [&](const Color& color) -> Layer& {
+        const uint32_t key = ColorKey(color);
+        for (Layer& layer : layers) {
+            if (layer.key == key) {
+                return layer;
+            }
+        }
+        layers.push_back(Layer{key, color, ShapeSet{}});
+        return layers.back();
+    };
+    if (HasShapes(outline)) {
+        layerFor(outlineColor).shapes = outline;
     }
     for (const RectShape& r : fill.rects) {
-        DrawRect(hi, canvas, canvas, center, r, scale);
+        layerFor(r.color).shapes.rects.push_back(r);
     }
     for (const RingShape& r : fill.rings) {
-        DrawRing(hi, canvas, canvas, center, r, scale);
+        layerFor(r.color).shapes.rings.push_back(r);
+    }
+    for (const ArcShape& a : fill.arcs) {
+        layerFor(a.color).shapes.arcs.push_back(a);
     }
 
     Bitmap result;
     result.Reset(outSize, outSize);
-    for (int y = 0; y < outSize; ++y) {
-        uint32_t* dstRow = result.pixels.data() + size_t(y) * size_t(outSize);
-        for (int x = 0; x < outSize; ++x) {
-            uint32_t sumA = 0, sumR = 0, sumG = 0, sumB = 0;
-            for (int sy = 0; sy < kSupersample; ++sy) {
-                const uint32_t* srcRow = hi.data() + size_t(y * kSupersample + sy) * size_t(canvas);
-                for (int sx = 0; sx < kSupersample; ++sx) {
-                    const uint32_t p = srcRow[x * kSupersample + sx];
-                    sumA += (p >> 24) & 0xff;
-                    sumR += (p >> 16) & 0xff;
-                    sumG += (p >> 8) & 0xff;
-                    sumB += p & 0xff;
+    std::vector<uint8_t> mask(size_t(canvas) * size_t(canvas));
+    const float center = canvas * 0.5f;
+    const float scale = factor * kSupersample;
+    constexpr float totalSamples = float(kSupersample * kSupersample);
+
+    for (const Layer& layer : layers) {
+        std::fill(mask.begin(), mask.end(), uint8_t(0));
+        for (const RectShape& r : layer.shapes.rects) {
+            MarkRect(mask, canvas, canvas, center, r, scale);
+        }
+        for (const RingShape& r : layer.shapes.rings) {
+            MarkRing(mask, canvas, canvas, center, r, scale);
+        }
+        for (const ArcShape& a : layer.shapes.arcs) {
+            MarkArc(mask, canvas, canvas, center, a, scale);
+        }
+
+        for (int y = 0; y < outSize; ++y) {
+            uint32_t* dstRow = result.pixels.data() + size_t(y) * size_t(outSize);
+            for (int x = 0; x < outSize; ++x) {
+                int covered = 0;
+                for (int sy = 0; sy < kSupersample; ++sy) {
+                    const uint8_t* srcRow = mask.data() + size_t(y * kSupersample + sy) * size_t(canvas);
+                    for (int sx = 0; sx < kSupersample; ++sx) {
+                        covered += srcRow[x * kSupersample + sx];
+                    }
                 }
+                if (covered == 0) {
+                    continue;
+                }
+                const float sa = layer.color.a * (float(covered) / totalSamples);
+                if (sa <= 0.0001f) {
+                    continue;
+                }
+                uint32_t& dst = dstRow[x];
+                const float dr = ((dst >> 16) & 0xff) / 255.0f;
+                const float dg = ((dst >> 8) & 0xff) / 255.0f;
+                const float db = (dst & 0xff) / 255.0f;
+                const float da = ((dst >> 24) & 0xff) / 255.0f;
+                const float inv = 1.0f - sa;
+                const float nr = layer.color.r * sa + dr * inv;
+                const float ng = layer.color.g * sa + dg * inv;
+                const float nb = layer.color.b * sa + db * inv;
+                const float na = sa + da * inv;
+                dst = (Quantize(na) << 24) | (Quantize(nr) << 16) | (Quantize(ng) << 8) | Quantize(nb);
             }
-            constexpr uint32_t total = kSupersample * kSupersample;
-            dstRow[x] = ((sumA / total) << 24) | ((sumR / total) << 16) | ((sumG / total) << 8) | (sumB / total);
         }
     }
     return result;

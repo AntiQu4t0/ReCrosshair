@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ReCrosshair VERSION 1.1.1 LANGUAGES CXX RC)
+project(ReCrosshair VERSION 1.2.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,7 @@ file(MAKE_DIRECTORY "${RECROSSHAIR_GENERATED_DIR}")
 configure_file(cmake/version.h.in "${RECROSSHAIR_GENERATED_DIR}/version.h" @ONLY)
 configure_file(cmake/version.rc.in "${RECROSSHAIR_GENERATED_DIR}/version.rc" @ONLY)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg)
 qt_standard_project_setup(REQUIRES 6.5)
 
 add_library(recrosshair_common STATIC
@@ -55,8 +55,40 @@ add_custom_command(
 set_source_files_properties("${EMBEDDED_HOOK_RC}" PROPERTIES GENERATED TRUE)
 set_source_files_properties("${RECROSSHAIR_GENERATED_DIR}/version.rc" PROPERTIES GENERATED TRUE)
 
+set(RECROSSHAIR_ICONS
+  assets/icons/arrow-right.svg
+  assets/icons/bookmark.svg
+  assets/icons/check.svg
+  assets/icons/crosshair.svg
+  assets/icons/external.svg
+  assets/icons/gamepad.svg
+  assets/icons/globe.svg
+  assets/icons/image.svg
+  assets/icons/info.svg
+  assets/icons/library.svg
+  assets/icons/minus.svg
+  assets/icons/monitor.svg
+  assets/icons/overlay.svg
+  assets/icons/pencil.svg
+  assets/icons/power.svg
+  assets/icons/refresh.svg
+  assets/icons/shield.svg
+  assets/icons/trash.svg
+  assets/icons/x.svg
+)
+
 qt_add_executable(ReCrosshair WIN32
   src/app/qt_ui.cpp
+  src/app/main_window.h
+  src/app/main_window_ui.cpp
+  src/app/main_window_store.cpp
+  src/app/main_window_core.cpp
+  src/app/ui_helpers.h
+  src/app/ui_theme.h
+  src/app/ui_theme.cpp
+  src/app/ui_widgets.h
+  src/app/ui_widgets.cpp
+  src/app/ui_widgets_panels.cpp
   src/app/external_overlay.cpp
   src/app/injector.cpp
   src/app/updater.cpp
@@ -64,8 +96,15 @@ qt_add_executable(ReCrosshair WIN32
   "${RECROSSHAIR_GENERATED_DIR}/version.rc"
   "${EMBEDDED_HOOK_RC}"
 )
+# I file si chiamano ui_*.h ma non sono form di Qt Designer: niente AUTOUIC.
+set_target_properties(ReCrosshair PROPERTIES AUTOUIC OFF)
+qt_add_resources(ReCrosshair "recrosshair_icons"
+  PREFIX "/icons"
+  BASE "assets/icons"
+  FILES ${RECROSSHAIR_ICONS}
+)
 target_include_directories(ReCrosshair PRIVATE src "${RECROSSHAIR_GENERATED_DIR}")
-target_link_libraries(ReCrosshair PRIVATE recrosshair_common Qt6::Widgets shell32 dwmapi winhttp)
+target_link_libraries(ReCrosshair PRIVATE recrosshair_common Qt6::Widgets Qt6::Svg shell32 dwmapi winhttp)
 target_link_options(ReCrosshair PRIVATE /MANIFEST:NO)
 
 # Con Qt statico i plugin entrano nell'exe: l'app gira senza DLL accanto.

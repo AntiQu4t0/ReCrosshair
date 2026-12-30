@@ -22,7 +22,7 @@ namespace mirino {
 // Nome della memoria condivisa usata dall'app per parlare con la DLL iniettata.
 inline constexpr wchar_t kSharedName[] = L"Local\\ReCrosshair_Shared_v1";
 inline constexpr uint32_t kConfigMagic = 0x4F4E524Du;   // 'MRNO'
-inline constexpr uint32_t kConfigVersion = 1u;
+inline constexpr uint32_t kConfigVersion = 2u;
 
 enum SourceMode : int32_t {
     kSourceCode = 0,
@@ -39,6 +39,7 @@ enum CrosshairShape : int32_t {
     kShapeCircle = 1,
     kShapeSquare = 2,
     kShapeDot = 3,
+    kShapeQuad = 4,   // CS2 Static Quad: four ring arcs around the diagonals
 };
 
 enum ResolutionMode : int32_t {
@@ -68,6 +69,9 @@ struct CrosshairConfig {
     int32_t tStyle = 0;
     int32_t outline = 1;
     float outlineSize = 1.0f;
+    int32_t outlineHalf = 0;    // 1 => outline only above and to the left (CS2 half outline)
+    int32_t outlineFixed = 0;   // 1 => outlineSize is in target pixels and does not scale
+    float splitRatio = 1.0f;    // shape Quad: fraction of each 90 degree arc (0..1)
     int32_t dotEnabled = 0;
     float dotSize = 2.0f;
     float dotOpacity = 1.0f;
