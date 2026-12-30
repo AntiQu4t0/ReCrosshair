@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Installa Qt
+        id: qt
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.8.3"
@@ -32,15 +33,21 @@ jobs:
           cache: true
 
       - name: Inizializza CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           queries: security-and-quality
 
       - name: Build
-        uses: github/codeql-action/autobuild@v3
+        shell: pwsh
+        run: |
+          cmake --version
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DRECROSSHAIR_WERROR=ON -DCMAKE_PREFIX_PATH="${{ steps.qt.outputs.rootDir }}" 2>&1 | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) { Get-Content configure.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content build.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
       - name: Analizza
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:c-cpp"
