@@ -35,12 +35,17 @@ files.
 ## Installation
 
 [**Download the latest release**](https://github.com/AntiQu4t0/ReCrosshair/releases/latest) —
-direct file: [**ReCrosshair.exe**](https://github.com/AntiQu4t0/ReCrosshair/releases/latest/download/ReCrosshair.exe).
+direct file: [**ReCrosshair-win64.exe**](https://github.com/AntiQu4t0/ReCrosshair/releases/latest/download/ReCrosshair-win64.exe).
 
-The download is a single file, `ReCrosshair.exe`: put it wherever you want and run it. It
+The download is a single file, `ReCrosshair-win64.exe`: put it wherever you want and run it. It
 already contains Qt and the MSVC runtime, so no DLLs are needed next to it. The overlay DLL is
 embedded in the exe and is extracted to `%LOCALAPPDATA%\ReCrosshair` when needed. Settings stay
 in `%APPDATA%\ReCrosshair`.
+
+Each release also has a small `ReCrosshair.exe` loader (under 8 MB). It is for automatic
+updates from versions 1.1.x, whose updater refuses files over 8 MB: it downloads
+`ReCrosshair-win64.exe` and installs it. If you run the loader by hand, it fetches the app and
+starts it in the same way.
 
 The exe is not signed: Windows SmartScreen may ask for confirmation.
 
@@ -85,6 +90,7 @@ Output in `build\Release\`:
 | File | Description |
 | --- | --- |
 | `ReCrosshair.exe` | the Qt app; it needs the Qt DLLs next to it to run (see below) |
+| `ReCrosshairBootstrap.exe` | small loader published as `ReCrosshair.exe` for old updaters |
 | `ReCrosshairHook.dll` | development DLL, embedded in the release exe |
 | `recrosshair_tests.exe` | decoder, rasterizer and image tests |
 | `recrosshair_hook_test.exe` | end-to-end test of the DXGI hook and renderer |
@@ -274,8 +280,11 @@ shows nothing. If there is a newer version, a window shows the version and the r
   reached the limit of 60 requests per hour, it uses the redirect of
   `github.com/AntiQu4t0/ReCrosshair/releases/latest`: no limit and no token.
 - The download goes to `%LOCALAPPDATA%\ReCrosshair\updates`, is checked (`MZ` signature) and
-  replaces the exe: the running file is renamed `ReCrosshair.exe.old`, the new version takes
-  its place and starts. At the next restart the `.old` file is deleted.
+  replaces the exe: the running file is renamed with `.old`, the new version takes its place
+  and starts. At the next restart the `.old` file is deleted.
+- The update downloads `ReCrosshair-win64.exe`. Releases also contain the small
+  `ReCrosshair.exe` loader for versions up to 1.2.1: their updater refuses files over 8 MB,
+  so it downloads the loader, which then downloads and installs the full app.
 - The update replaces only the exe, which already contains Qt: there are no DLLs to update.
 - If the exe folder is not writable (for example `Program Files`), automatic installation
   fails with a message: download the exe from the Releases page.
@@ -289,7 +298,7 @@ Workflows in `.github/workflows/`:
 | File | When | What it does |
 | --- | --- | --- |
 | `ci.yml` | push to `main`/`master`, pull requests | installs shared Qt 6.8.3, builds Release and Debug with `/WX` (warnings = errors), runs `ctest` except the D3D11 test and checks that the exe version matches `CMakeLists.txt` |
-| `release.yml` | tag `v*` | checks that the tag is `vMAJOR.MINOR.PATCH` and matches the CMake version, builds **static** Qt 6.8.3 (qtbase + qtsvg, with cache), builds the exe as a single file, tests it, computes `SHA256SUMS.txt` and publishes exe + checksum |
+| `release.yml` | tag `v*` | checks that the tag is `vMAJOR.MINOR.PATCH` and matches the CMake version, builds **static** Qt 6.8.3 (qtbase + qtsvg, with cache), builds the exe as a single file, tests it, computes `SHA256SUMS.txt` and publishes the app exe, the small loader and the checksum |
 | `codeql.yml` | push, pull requests, every Monday | static C++ analysis with CodeQL (`security-and-quality`) |
 | `dependabot.yml` | weekly | updates action versions |
 

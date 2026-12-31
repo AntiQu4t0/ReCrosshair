@@ -281,8 +281,10 @@ std::string ToLower(std::string text) {
     return text;
 }
 
-// Cerca l'asset con l'exe: prima ReCrosshair.exe, poi qualsiasi .exe.
+// Cerca l'asset con l'exe: prima l'app completa (ReCrosshair-win64.exe),
+// poi il loader storico (ReCrosshair.exe), poi qualsiasi .exe.
 std::string FindExeAssetUrl(const std::string& json) {
+    std::string loader;
     std::string fallback;
     size_t pos = 0;
     while ((pos = json.find("\"browser_download_url\"", pos)) != std::string::npos) {
@@ -297,10 +299,15 @@ std::string FindExeAssetUrl(const std::string& json) {
         std::string url;
         if (ReadJsonString(json, quote, &url)) {
             const std::string lower = ToLower(url);
-            const std::string exe = "recrosshair.exe";
-            if (lower.size() > exe.size() &&
-                lower.compare(lower.size() - exe.size(), exe.size(), exe) == 0) {
+            const std::string app = "recrosshair-win64.exe";
+            if (lower.size() > app.size() &&
+                lower.compare(lower.size() - app.size(), app.size(), app) == 0) {
                 return url;
+            }
+            const std::string legacy = "recrosshair.exe";
+            if (loader.empty() && lower.size() > legacy.size() &&
+                lower.compare(lower.size() - legacy.size(), legacy.size(), legacy) == 0) {
+                loader = url;
             }
             if (fallback.empty() && lower.size() > 4 &&
                 lower.compare(lower.size() - 4, 4, ".exe") == 0) {
@@ -309,7 +316,7 @@ std::string FindExeAssetUrl(const std::string& json) {
         }
         pos = quote + 1;
     }
-    return fallback;
+    return !loader.empty() ? loader : fallback;
 }
 
 // Legge il tag dell'ultima release dal redirect di github.com/releases/latest.

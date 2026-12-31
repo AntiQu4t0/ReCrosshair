@@ -348,14 +348,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-Content test.log -Tail 40 | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
 
       # L'exe contiene Qt e il runtime: nessuna DLL da affiancare.
+      # ReCrosshair-win64.exe e' l'app; ReCrosshair.exe e' il loader per i vecchi updater.
       - name: Pacchetto a file unico
         timeout-minutes: 5
         shell: pwsh
         run: |
           $exe = "build/Release/ReCrosshair.exe"
+          $loader = "build/Release/ReCrosshairBootstrap.exe"
           if (-not (Test-Path $exe)) { Write-Host "::error::ReCrosshair.exe non trovato"; exit 1 }
+          if (-not (Test-Path $loader)) { Write-Host "::error::ReCrosshairBootstrap.exe non trovato"; exit 1 }
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item $exe dist/
+          Copy-Item $exe "dist/ReCrosshair-win64.exe"
+          Copy-Item $loader "dist/ReCrosshair.exe"
+          $loaderSize = (Get-Item "dist/ReCrosshair.exe").Length
+          if ($loaderSize -gt 8MB) {
+            Write-Host "::error::Il loader pesa $loaderSize byte: supera il limite di 8 MB dei vecchi updater"
+            exit 1
+          }
           $deps = dumpbin /dependents $exe 2>&1 | Out-String
           if ($deps -match 'Qt6') {
             Write-Host "::error::L'exe dipende ancora dalle DLL di Qt"
@@ -363,6 +372,11 @@ jobs:
             exit 1
           }
           Write-Host "Dipendenze senza Qt: OK"
+          $loaderDeps = dumpbin /dependents $loader 2>&1 | Out-String
+          if ($loaderDeps -match 'Qt6') {
+            Write-Host "::error::Il loader dipende dalle DLL di Qt"
+            exit 1
+          }
           $version = (Get-Item $exe).VersionInfo.FileVersion
           Write-Host "Versione: $version"
           Get-ChildItem dist | Select-Object Name, Length
@@ -371,8 +385,11 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $hash = (Get-FileHash "dist/ReCrosshair.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  ReCrosshair.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
+          $lines = foreach ($f in (Get-ChildItem "dist/*.exe" | Sort-Object Name)) {
+            $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
       - name: Salva i log
@@ -397,6 +414,7 @@ jobs:
           name: ReCrosshair-win64
           path: |
             dist/ReCrosshair.exe
+            dist/ReCrosshair-win64.exe
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -415,14 +433,14 @@ jobs:
           if ($rel) {
             $assets = gh api "repos/$repo/releases/$($rel.id)/assets" | ConvertFrom-Json
             foreach ($asset in $assets) {
-              if ($asset.name -notin @("ReCrosshair.exe", "SHA256SUMS.txt")) {
+              if ($asset.name -notin @("ReCrosshair.exe", "ReCrosshair-win64.exe", "SHA256SUMS.txt")) {
                 gh release delete-asset $tag $asset.name -y
               }
             }
-            gh release upload $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" --clobber
+            gh release upload $tag "dist/ReCrosshair.exe" "dist/ReCrosshair-win64.exe" "SHA256SUMS.txt" --clobber
             gh release edit $tag --draft=false --title "ReCrosshair $tag" --notes-file ".github/release_notes.md"
           } else {
-            gh release create $tag "dist/ReCrosshair.exe" "SHA256SUMS.txt" `
+            gh release create $tag "dist/ReCrosshair.exe" "dist/ReCrosshair-win64.exe" "SHA256SUMS.txt" `
               --title "ReCrosshair $tag" `
               --notes-file ".github/release_notes.md"
           }

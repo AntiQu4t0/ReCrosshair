@@ -1,23 +1,30 @@
-# ReCrosshair 1.2.1
+# ReCrosshair 1.2.2
 
-Download **ReCrosshair.exe** and run it. It is a single file: it contains Qt, the MSVC runtime
-and the overlay DLL. No DLLs next to it, no installation.
+Download **ReCrosshair-win64.exe** and run it. It is a single file: it contains Qt, the MSVC
+runtime and the overlay DLL. No DLLs next to it, no installation.
 
 Direct download:
-[ReCrosshair.exe](https://github.com/AntiQu4t0/ReCrosshair/releases/latest/download/ReCrosshair.exe)
+[ReCrosshair-win64.exe](https://github.com/AntiQu4t0/ReCrosshair/releases/latest/download/ReCrosshair-win64.exe)
 
-## What's fixed
+## What's new
 
-- **Automatic update download**: the updater stopped every download after 8 MB with
-  "Response too large". The single-file exe is about 18 MB, so automatic updates could
-  not install it. The 8 MB limit now applies only to the GitHub API reply; the exe
-  download allows up to 512 MB.
-- **Install this version once by hand** if you have v1.1.1 or v1.2.0: their built-in
-  updater still has the old limit. From v1.2.1 onward automatic updates work again.
-  Settings and saved crosshairs stay.
+- **Automatic update from old versions (1.1.1 and older)**: their updater stops every
+  download at 8 MB ("Response too large") and the app is about 18 MB. Each release now
+  also contains a small `ReCrosshair.exe` loader (under 8 MB). The old updater downloads
+  the loader; the loader downloads `ReCrosshair-win64.exe` and installs it. Old versions
+  update by themselves again, with no manual download.
+- **Automatic update from 1.2.1**: the updater now picks `ReCrosshair-win64.exe` directly
+  and skips the loader.
 
-Everything from 1.2.0 is included: new English dark interface, Library, drag & drop
-images, accurate CS2/VALORANT conversion, static single-file exe.
+Everything from 1.2.1 and 1.2.0 is included: fixed update download limit, new English dark
+interface, Library, drag & drop images, accurate CS2/VALORANT conversion and the static
+single-file exe.
+
+## Files in this release
+
+- `ReCrosshair-win64.exe`: the app. Download and run this one.
+- `ReCrosshair.exe`: small loader for the automatic update of old versions.
+- `SHA256SUMS.txt`: SHA-256 checksum of both files.
 
 ## Usage
 

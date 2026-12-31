@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ReCrosshair VERSION 1.2.1 LANGUAGES CXX RC)
+project(ReCrosshair VERSION 1.2.2 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -120,6 +120,15 @@ add_custom_command(TARGET ReCrosshair POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ReCrosshairHook> $<TARGET_FILE_DIR:ReCrosshair>
   COMMENT "Copia ReCrosshairHook.dll accanto a ReCrosshair.exe"
 )
+
+# Loader per i vecchi updater (1.1.x) che rifiutano i file oltre 8 MB:
+# scarica ReCrosshair-win64.exe e lo installa. Pubblicato come ReCrosshair.exe.
+add_executable(ReCrosshairBootstrap WIN32
+  src/bootstrap/main.cpp
+  src/app/updater.cpp
+)
+target_include_directories(ReCrosshairBootstrap PRIVATE src)
+target_link_libraries(ReCrosshairBootstrap PRIVATE winhttp shell32 ole32)
 
 add_executable(recrosshair_tests src/tests/tests.cpp)
 target_link_libraries(recrosshair_tests PRIVATE recrosshair_common)

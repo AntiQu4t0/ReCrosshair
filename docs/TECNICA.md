@@ -441,8 +441,12 @@ extracted to `%LOCALAPPDATA%\ReCrosshair\ReCrosshairHook_<hash>.dll` and used fo
 The name includes an FNV-1a hash of the content, so a new build does not overwrite a DLL that
 a game still has loaded.
 
-The `.github/workflows/release.yml` workflow builds on tag `v*` and publishes only the exe in
-the release. CI runs the unit and anti-cheat tests; the D3D11 hook test needs a GPU and must
+The `.github/workflows/release.yml` workflow builds on tag `v*` and publishes two exes in the
+release: `ReCrosshair-win64.exe` is the app (about 18 MB), and `ReCrosshair.exe` is a small
+loader (under 8 MB) taken from the `ReCrosshairBootstrap` target. The loader exists for the
+updater of versions up to 1.2.1, which refuses downloads over 8 MB: it downloads
+`ReCrosshair-win64.exe` and installs it. The updater from 1.2.2 picks `ReCrosshair-win64.exe`
+directly. CI runs the unit and anti-cheat tests; the D3D11 hook test needs a GPU and must
 be run locally.
 
 If the injected overlay does not appear:
