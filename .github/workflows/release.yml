@@ -83,6 +83,14 @@ jobs:
           cmake --version
           ninja --version
 
+      # Defender rallenta molto estrazione e compilazione: escludere le cartelle di lavoro.
+      - name: Escludi le cartelle di build da Defender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "C:\Qt" -ErrorAction Stop
+          Write-Host "Esclusione Defender impostata per workspace e C:\Qt"
+
       # La build statica di Qt costa circa un'ora: la cache la rende un caso raro.
       - name: Cache Qt statico
         id: qt-cache
@@ -126,14 +134,34 @@ jobs:
 
       - name: Estrai sorgenti Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 15
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $root = $env:GITHUB_WORKSPACE
+          $log = "$root\extract-qt.log"
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
           foreach ($n in @("qtbase", "qtsvg")) {
-            & tar.exe -xf "$root\$n.tar.xz" -C $root
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$root\$n-everywhere-src-6.8.3")) {
-              Write-Host "::error::Estrazione di $n fallita"
+            if (Test-Path $sevenZip) {
+              & $sevenZip x -y "-o$root" "$root\$n.tar.xz" *> $log
+              if ($LASTEXITCODE -ne 0) {
+                Get-Content $log -Tail 8 -ErrorAction SilentlyContinue | Where-Object { $_ } | ForEach-Object { Write-Host "::error::$_" }
+                exit 1
+              }
+              & $sevenZip x -y "-o$root" "$root\$n.tar" *>> $log
+              if ($LASTEXITCODE -ne 0) {
+                Get-Content $log -Tail 8 -ErrorAction SilentlyContinue | Where-Object { $_ } | ForEach-Object { Write-Host "::error::$_" }
+                exit 1
+              }
+              Remove-Item "$root\$n.tar" -ErrorAction SilentlyContinue
+            } else {
+              & tar.exe -xf "$root\$n.tar.xz" -C $root
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::error::Estrazione di $n fallita"
+                exit 1
+              }
+            }
+            if (-not (Test-Path "$root\$n-everywhere-src-6.8.3")) {
+              Write-Host "::error::Cartella $n non trovata dopo l'estrazione"
               exit 1
             }
             Write-Host "::notice title=Estrai Qt::$n estratto"
