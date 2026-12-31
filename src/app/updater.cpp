@@ -20,7 +20,10 @@ constexpr wchar_t kOwner[] = L"AntiQu4t0";
 constexpr wchar_t kRepo[] = L"ReCrosshair";
 constexpr wchar_t kUserAgent[] = L"ReCrosshair-Updater/1.0";
 constexpr int kTimeoutMs = 8000;
-constexpr DWORD kMaxResponseBytes = 8u * 1024u * 1024u;
+// Limite per le risposte JSON/HTML (API GitHub e redirect).
+constexpr size_t kMaxBodyBytes = 8u * 1024u * 1024u;
+// Limite per il download dell'exe: la build statica pesa circa 18 MB.
+constexpr size_t kMaxDownloadBytes = 512u * 1024u * 1024u;
 
 std::wstring RepoUrl(const wchar_t* suffix) {
     std::wstring url = L"https://";
@@ -108,7 +111,7 @@ bool CrackUrl(const std::wstring& url, std::wstring* host, std::wstring* path, I
 
 // GET in HTTPS. Scrive il corpo in `body` oppure nel file `file`.
 bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, std::string* body,
-                  std::wstring* error) {
+                  size_t maxBytes, std::wstring* error) {
     std::wstring host;
     std::wstring path;
     INTERNET_PORT port = 0;
@@ -198,8 +201,8 @@ bool HttpTransfer(const std::wstring& url, const wchar_t* accept, HANDLE file, s
                 break;
             }
             total += read;
-            if (total > kMaxResponseBytes) {
-                *error = L"Response too large.";
+            if (total > maxBytes) {
+                *error = file ? L"The update file is too large." : L"Response too large.";
                 return false;
             }
             if (file) {
@@ -404,7 +407,8 @@ bool LatestTagFromRedirect(std::wstring* version, std::wstring* error) {
 bool FetchLatestRelease(ReleaseInfo* info, std::wstring* error) {
     std::string body;
     std::wstring apiError;
-    if (HttpTransfer(ApiUrl(), L"application/vnd.github+json", nullptr, &body, &apiError)) {
+    if (HttpTransfer(ApiUrl(), L"application/vnd.github+json", nullptr, &body, kMaxBodyBytes,
+                     &apiError)) {
         std::string tag;
         std::string name;
         std::string notes;
@@ -531,7 +535,8 @@ bool DownloadAsset(const std::wstring& url, const std::wstring& targetPath, std:
                  std::to_wstring(GetLastError()) + L").";
         return false;
     }
-    const bool transferred = HttpTransfer(url, L"application/octet-stream", file, nullptr, error);
+    const bool transferred =
+        HttpTransfer(url, L"application/octet-stream", file, nullptr, kMaxDownloadBytes, error);
     CloseHandle(file);
     if (!transferred) {
         DeleteFileW(targetPath.c_str());
